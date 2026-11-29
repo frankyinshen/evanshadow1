@@ -269,7 +269,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v134_offline_v57'; // V134: no SW logic change, cache-name-only bump to force refresh (see header)
+var CACHE_NAME = 'shadow_v135_offline_v58'; // V135: no SW logic change, cache-name-only bump to force refresh (see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
