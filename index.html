@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<!-- V134 | build:20261129 | 第八份外部复查 1 高危设计冲突 + 2 高危自动连播链 + 2 中高危竞态 + 4 中低危边界全部采纳落地（V133 三大用户 Bug 的修复本身核验通过，本版修其收尾瑕疵）。高1·?mp3= 参数入口与「启动自动恢复」控制流冲突（V133 注释宣称「上层分支已分流」与代码不符）：ui.init 的自动恢复判定并不在 if(p.get('mp3'))/else 分支内——本机已有旧集 A 的会话（SESSION===INPUTS.mp3）时经 ?mp3=B 打开页面，0ms 自动 restoreProgress 先把旧集 A 载入（读旧 STORAGE/加载 A/进跟读页），500ms 再 loadFromUrl 载入 B，两条异步加载流直接竞态（A 走网络较慢时超时报错叠在新页面上；B 失败时 restoreBackup 把用户拽回刚被 restoreProgress 装入的 A）；ui.init 开头记 hasUrlMp3，自动恢复分支加 !hasUrlMp3 守卫（?mp3= 显式指定新内容优先——橙条仍保留，B 加载失败后仍有一键回旧集的入口）。高2·磨耳朵自动下一集链路两处收尾错误：a) _maybeAutoNextEpisode→loadNextEpisode→loadFromUrl 入口第 3 行无条件 engine.stopAll()——同一 JS 任务内 a.play() 紧接 a.pause() 触发 AbortError，整个下一集查询/下载/解码期间音频彻底静默（与 V133 注释「加载期间无静默窗」直接矛盾），iOS 锁屏/后台场景下下载解码耗时内无任何 audio 处于播放态还会挂起后台进程、无手势上下文的 _autoFullTryStart a.play() 极易被拦 NotAllowedError；loadFromUrl 增 opts.keepPlaying（自动连播路径专用）：入口跳过提前 stopAll（AI 照停），网络分支字幕先行拉取（下载/解码/拉字幕全程旧集照常在播、媒体会话不断）、全部就绪后才停旧集建 objectURL 换轨（换轨瞬间即新轨 waitAudioReady，静默窗从「全程」缩到「元数据就绪」毫秒级）；缓存命中分支 prepareAudioFromBlob 解码全程旧集照播、就绪后才停播换 a.src。b) _autoFullTryStart 顺序颠倒——先 switchView('practice')（内部 loadItem 把下一集 lib_meta 残留的旧 idx 写进 INDEX/lib_meta）才置 state.currIndex=0，且只清内存 _fullInterrupted 未调 clearFullPlayResume 清磁盘断点，起播失败时磁盘残留旧断点+旧句号；改为先 currIndex=0+saveIndex+clearFullPlayResume 再 switchView。中3·_loadNextEpisodeInner 先覆写输入框+saveInput 再调 loadFromUrl——loadFromUrl 入口的 backupUrlInputs/backupLsInputs 备份到的已是下一集的值，失败 restoreBackup 后「旧集 segments/音频/SESSION + 下一集输入框/INPUTS」错配：重点句按 INPUTS.mp3=下一集的 key 挂到旧集字幕上、SESSION!==INPUTS.mp3 启动自动恢复失配；loadFromUrl 增 opts.backupInputs 覆盖参数，_loadNextEpisodeInner 在改写输入框之前先抓旧集的输入框值+INPUTS 传入（手动⏭/自动连播两条路径共用）。中4·打断自动续播梯三处状态机缺陷：a) p.then 里 play() 一 resolve 立即清零 _sysResumeArms——通话中系统「play 成功又立刻再暂停」的拉锯防抖计数永远 1→0→1→0 打转，10 分钟 3 梯上限形同虚设；改为续上后连续播满 15 秒才清零（15 秒内被再次打断计数保留，第 4 次起弃梯改手动）。b) run() 只调裸 a.play()——iOS 中断会清零元素时间，续播从 00:00 重头播而非断点；补按 _fullResumeTime 校验回 seek（|Δt|>0.8 才补，含断点到尾退 0）+统计基准重置+a.loop/applyPlaybackRate 跟随+currIndex 同步到断点句。c) stopAll() 未作废在途续播梯（不递增 _sysResumeTk）也不重置 _fullPauseBySys——打断暂停后用户切编辑页/预习页（switchView→stopAll）后，在途 p.then 仍见 mode===IDLE 把模式拉回 FULL_PLAY 复活磨耳朵、visibilitychange 回前台也见 _fullPauseBySys===true 在编辑页背后突然自动续播；stopAll 补 _sysResumeTk++/_fullPauseBySys=false（_onExternalFullPause 不走 stopAll 不受影响）。中5·stopAll() 未屏蔽自身 a.pause() 触发的异步 pause 事件（HTML 规范：pause() 同步置 paused=true 并异步派发事件）——正在播放时启动串烧/循环单句（入口先 stopAll 再置 _ll.on/mode='LOOP_ONE'），晚到的 pause 事件被 #main-audio 元素监听误判「外部打断」把刚挂上的链当场误杀；对齐 _playSegmentTimed 的 fire：!a.paused 时 pause 前打一次性 _selfPausing 标+500ms 兜底自清，监听器按 selfP 消费直接返回。中低危 4 项：①restoreProgress 联网重拉路径——fetchBlobSmart 未传 quiet（按钮文案永久滞留「尝试直连下载…/直连失败,尝试代理…」且无收尾复位）、catch 未校验 _rpSeq（用户已切换加载别的音频时旧恢复请求超时弹误导的「❌ 音频重载失败」）、自动恢复失败无重试入口（启动未展示橙条）；补 quiet:true+catch 代数校验+失败且代数未变时回显 #restore-bar。②cacheUI.load 的 V119 目录记忆救回分支 _r1/_r2/_r3 填 #url-srt-1..3 未过 _dispU 解码——中文文件名仍回填 %E4%… 形态（V132 只修了 p.audioUrl/srts 的主回填，救回分支漏网）；三值统一过 _dispU。③_detectFullNativeWrap 末窗 dur-3 偏紧——锁屏 timeupdate 节流至 1–2s 配 1.5× 倍速时单次间隔可达 2.2~3.0s，恰跨过 dur-3 检测线漏检原生回绕；放宽至 dur-4（dur>5 且未暂停才判、各 seek 路径已重置 _fullLastCt，无误判风险）。④sw.js 无新增 bug（rebuildCleanResponse/迁移排序/竞速兜底核验完好）。升版：sw.js 缓存名 shadow_v133_offline_v56→shadow_v134_offline_v57（无 SW 逻辑改动，仅强制刷新）；exportProject version 134+下载名 shadow_v134.json；全量备份/生词本 JSON version 134；<title>/nav-title 统一 V134；无新增 localStorage 键 -->
 <!-- V133 | build:20261129 | 用户实测 2 项恢复/锁屏类 bug 修复。用户Bug1·进入系统要恢复上次关闭的那个状态：原启动只把字幕/句号从 STORAGE/INDEX 恢复进内存并挂「▶ 继续上次」橙条，音频要再手点一次橙条才经 restoreProgress 重新加载（离线缓存秒开/未缓存联网重拉）——用户要的是打开即回到关掉时的状态；ui.init 会话匹配分支（SESSION===INPUTS.mp3，即上次是正常加载完关闭的）在开关开时（shadow_v133_auto_resume，默认开）直接调 app.restoreProgress() 自动恢复：字幕+句号+磨耳朵断点一起回来、音频离线缓存秒开未缓存联网重拉、直接进跟读页；blob: 本地导入是页面级临时地址（重开即失效）保持橙条手点路径不自动跑；开关关着或经 ?mp3= 参数进入（显式指定新内容优先，上层分支已分流）同样维持原橙条行为。用户Bug2·锁屏播放三连：a) 锁屏 ⏸ 再点 ▶ 不能正常播放——iOS 锁屏 ⏸ 先派发元素 pause 事件（V120 元素监听已把 FULL_PLAY/链式/串烧收敛成待恢复态：_pausedFrom/_lockPauseCtx 记好、mode 置 IDLE），随后 mediaSession pause handler 才进来，此时 wasMode 读到的已是 IDLE，原逻辑照样 stopAll 后把 _pausedFrom/_lockPauseCtx 写回 null——先收敛好的恢复上下文被清掉，锁屏 ▶ 退化成 playOnce 播一句即停/串烧词链断；handler else 分支开头补「已收敛（mode IDLE 且 _pausedFrom 有值）只纠正用户暂停标记后直接返回」，元素 pause 与 handler 谁先谁后都保住恢复态（并纠正 _fullPauseBySys=false、重置续播梯计数——用户主动暂停，来电自动续播不抢播）。b) 快进后当前曲目播完会自动进行——磨耳朵播到尾部原本只回绕本集循环（a.loop=true 且息屏下 RAF 冻结、timeupdate 稀疏，0.05s 末窗常被跳过，靠浏览器原生回绕——JS 无感知、断点也不清零）；现播到物理结尾/原生回绕时按服务器目录记忆（shadow_v115_sb_hist）找下一集自动加载并从 0 继续磨耳朵（shadow_v133_full_next，默认开）：_peekNextEpisodeUrl 同步只查记忆列表不发网络请求，无下一集/目录缺失静默退化为本集循环；_detectFullNativeWrap 用相邻两次 tick 的 dur-3→<1.2s 位置跳变识别原生回绕（dur>5 且未暂停才判，回绕后补断点清零/句号归零/触发下一集），resumeFullPlay/toggleFullPlay/stepInMode/锁屏 seekbackward/seekforward/_fullResetForNewAudio 各 seek 路径同步重置 _fullLastCt 防手动跳句被误判；触发后 _enterAfterLoad 收尾自动进跟读页从 0 起播（不吃 _wouldEnterPreview 预习判定与下一集的旧断点，_autoFullExpect URL 比对防陈旧标记误接管、3 分钟过期作废），loadFromUrl 失败 restoreBackup 回滚后本集从头续播不断挂机；回绕分支先回 0 继续播再加载，加载期间无静默窗、下一集就绪后无缝切换。c) 播放中被电话/微信电话等打断后可以继续——系统抢占（来电/微信语音/其它 App 抢音频焦点）只派发元素 pause 不进 mediaSession handler，_onExternalFullPause 已收敛断点但此后无人再续播；新增打断自动续播梯（shadow_v133_call_resume，默认开）：打断后 1.5s/6s 两拍试探 a.play()（通话已挂断即刻断点续上；仍在通话被拒/又被暂停则静默让位，NotAllowedError 直接弃梯保留锁屏 ▶ 手动路径；10 分钟内最多 3 梯防通话中拉锯，用户主动暂停被 handler 纠正后不抢播），成功即 FULL_PLAY 续播并 toast；visibilitychange 回前台自动续播从仅练习页放开到全部页面（编辑页/预习页听着的来电挂断回来同样续）。升版：sw.js 缓存名 shadow_v132_offline_v55→shadow_v133_offline_v56（无 SW 逻辑改动，仅强制刷新）；exportProject version 133+下载名 shadow_v133.json；全量备份 version 133+键新增 shadow_v133_auto_resume/shadow_v133_full_next/shadow_v133_call_resume；生词本 JSON version 133；<title>/nav-title 统一 V133；抽屉新增三开关（🚀 启动自动恢复/⏭ 磨耳朵自动下一集/📞 打断自动续播，均默认开）；说明页补条目 -->
 <!-- V132 | build:20261128 | 用户实测中文链接 % 乱码 bug 修复 + 第七份外部复查 4 中危 + 2 低危全部采纳落地。用户Bug·音频/字幕链接含中文时某些情况回看变 %E4% 乱码：写侧 URL 全是百分号编码形态（服务器文件表/批量缓存条目 audioUrl=new URL().href、loadFromUrl 回写条目 audioUrl=fixUrl 后的 mp3、缓存条目 srts[].url 同源），显示层四处早已解码（serverBrowser 选中回填 toDisplay / 下一集 toDisplay / 历史 fillHistory dec / 重开页面 ui.init 继续上次 dec），唯二漏网——cacheUI.load（缓存列表加载）与 loadFromUrl 缓存命中分支的输入框回填原样写 p.audioUrl/cached.audioUrl 与 srts[].url（用户实测「浏览服务器选完地址是正确的，某些情况再回来看变 % 乱码」正是这两条命中缓存的路径：选完点加载命中离线缓存、或从缓存列表加载，输入框立即被覆写成编码形态）；两处统一 decodeURIComponent+try 兜底后回填（与 toDisplay/dec 完全同款口径；cacheUI.load 的 _keepSrt fallback 保留输入框现值不经解码、loadFromUrl 的 s1~s3 fallback 一并解码——同为 fixUrl 编码形态）。审·中1·sw.js 三处重定向重建 Response 未剥离 Content-Encoding/Content-Length：fetch() 对 gzip/br 响应透明解压 body 但 resp.headers 原样保留 Content-Encoding（及压缩后的 Content-Length）——重建出的 clean 响应头声明 gzip/br 而实际 body 是明文 HTML，respondWith 给导航加载器 + cache.put 落库后浏览器尝试二次解压明文 → ERR_CONTENT_DECODING_FAILED（Safari 表现为无法解码原始数据）且坏头副本写进离线缓存离线打开同样失败（宿主 301/302 重定向与压缩叠加时必现）；新增 rebuildCleanResponse helper（clone headers 后 delete 这两头再构造，Headers 构造异常退回原 headers 兜底；V129 的 204/205 空 body 逻辑并入），install 旧缓存迁移/install './' 预缓存/fetch 在线路径三处统一改调。审·中2·previewMode.tuneWheel 在 app._edPush 之前写入 seg._os/_oe：撤销栈保存的「微调前快照」已混入 _os:base（而非 undefined），用户回编辑页「↩ 撤销」把时间撤回原值后 _os 依然存在——预习页 #pt-reset/编辑页 #edt-reset 按 _os/_oe 存在性点亮（_updateTuneUI: disabled = _os/_oe 均 undefined），重置按钮误判「已微调过」保持可点（与函数末尾「调回原始值即删 _os 熄灭按钮」的既有语义自相矛盾）；_edPush 块（含 2.5s 合并窗口）整体提前到 seg._os/_oe 赋值之前，快照回到真正的调整前状态，撤销后 _os 回 undefined、按钮正确熄灭。审·中3·aiMode 逐词纠错识别串已归一化仍误标红：onresult 传给 evaluate 的 best.t 已整体 _normalize（. 和 : 被去掉，U.S.→us、3.5→35、10:30→1030），归一化串再进 _wordDiff 的 tokenize 只拆得出 1 个词元（us），与参考串按 DOM 词元正则拆出的 2 个词元（u/s）永不相等——语音识别完全正确该词自身仍标 .ai-miss；onresult 的 best 多记一份未归一化 raw，evaluate 增第三参 rawHyp，_wordDiff 优先喂 raw（两侧同走 tokenize 口径；raw 缺失退回 transcript 兼容旧调用方）。审·中4·vocabBook._llSent 估算兜底时长对非当前音频提前掐断：rate 无条件读 #main-audio 的 playbackRate，全局 1.5x 时「全部音频」串烧播到非当前音频的词走 Level 2 _hearEl（恒 1.0x 原速播），8s 长例句估算 ((8+0.32)/1.5+1.2+0.9)≈7.65s 早于实际 ~8.4s 触发 fin 提前切词掐断尾巴/叠音；rate 仅在 st/en 齐备且 _isCurrentAudio(v)（会走 Level 1 主音频随全局速率）时读取（另补 a.src 存在性——无 src 的主音频同样走不了 Level 1，估算宁可偏长由 onEnd 兜底先触发，绝不提前掐断）。审·低1a·loadFromUrl 的 restoreBackup 漏回滚磨耳朵断点：缓存命中分支同步块已按新音频 _fullResetForNewAudio 恢复断点，其后任一步失败回滚时断点内存态停留在失败条目上；对齐 cacheUI.load 的 restoreBackup 补 try { engine._fullResetForNewAudio(); } catch 按已还原的旧 _loadedAudioUrl 重恢复。审·低1b·restoreProgress 的 else if (mp3) 未过滤 blob: 残留——本地导入写进 INPUTS 的 blob: URL 是页面级临时地址，重开页面即失效，拿它查 IDB 必 miss、还会向网络/全部 CORS 代理空耗超时才报错；补 indexOf('blob:')!==0 过滤直接走「请手动加载音频」分支。审·低2a·editWord 的 sameAudio 双方都有 a 时只 fixUrl 比对：一侧 local://（本地导入词条）一侧 http(s)://（网络/缓存加载词条）的同一文件必失配，改词名判重漏拦；补「仅一侧 local:// 时按 nmOf 文件名兜底」（对齐 _isCurrentAudio 的 V111 跨形态口径，两侧 http 不同目录同名仍不匹配）。审·低2b·exportJSON 成功 toast 文案残留旧名：按钮 V112 已改「📥 导入/更新」，toast 仍写「📥 合并」，同步改名。升版：sw.js 缓存名 shadow_v131_offline_v54→shadow_v132_offline_v55（重建响应剥离两头为真实 SW 逻辑改动）；exportProject version 132+下载名 shadow_v132.json；全量备份/生词本 JSON version 132；<title>/nav-title 统一 V132；无新增 localStorage 键 -->
 <!-- V131 | build:20261128 | 用户实测 UI 统筹 1 项 + 第六份外部复查 1 中危 + 3 低危全部采纳落地。用户UI·生词本两处布局统筹：a) 筛选行拆两个语义行——行1「找词」（🔍 搜词 + 音频下拉 flex:1 占满剩余 + ↕ 排序 + 🙈 遮释义）、行2「串烧三连」（速·x / 译·x / 🎧 串烧 三钮均分整行，.vocab-ll-row .vocab-sort-btn flex:1）；V129 新增第 7 控件「速·0.9」后 7 控件单行 flex-wrap 的折行位置随屏宽漂移不可控，V130 的默认 wrap 只解决了下拉被压扁，但在 401~440px（用户实测 430px）折成「译·关+🎧 串烧 两钮独占一行很怪」——且下拉 flex:1 吃满首行宽度，用户感知「当前音频宽度太大把按钮挤下去了」；分组后每行内容固定（行1 四控件、行2 三钮均分），任何屏宽折行位置稳定可预期、不再出现孤独残行，行2 三钮是串烧功能的三个子开关语义成组且触达目标更大；b) 工具栏拆两个语义子行（.vocab-toolbar 由 flex-wrap 容器改 block 容器包两个 .vocab-tool-row）——行1「导出」四钮（Excel/CSV/Anki/JSON）、行2「AI 闭环 + 导入」三钮（复制AI/粘贴更新/导入/更新）；原 7 钮单容器 flex:1 折行后末行残钮独占整行被拉到全宽（用户实测「粘贴更新、导入/更新按钮又那么宽」），分组后每行内部均分、两行按钮宽度相近；JS 侧 querySelector('.vocab-toolbar') 显示/隐藏仍控制外层容器零变化。审·中·cacheUI.load 的 restoreBackup 赋值顺序缺陷：a.dataset.name 还原在 previewMode.loadFromStorage()【之后】——本地 MP3（INPUTS.mp3=blob:）时 _getKey() 按 'local_'+main-audio.dataset.name 拼键，此时 dataset.name 还是失败缓存条目的文件名 → 按错误 key 读到空集合，随后 dataset.name 才被改回旧名；用户随后任一写路径照样把空集覆写进旧本地音频的 PREVIEW 键（Bug1 修法在本地 MP3 场景仍漏回滚，loadFromUrl 的 restoreBackup 早已先还原 dataset.name 再回滚 previewMode，此处对齐同一顺序：const a+dataset.name 还原提前到 clearForNewAudio 之前）。审·低①·importSub(k=0) 重复渲染：V130 改走 _applyNewSegments 后其末尾已统一 renderEditor/save/updatePractice，跳出 if 后又无条件 renderEditor 一次（大字幕文件连绘两遍）；改：state.subFileNames[k+1]=f.name 提前到 if 之前（原在两次渲染之后赋值，首次渲染看不到新文件名）、末次 renderEditor 收进 else 分支（副字幕合并不经 _applyNewSegments 仍需重绘）。审·低②·统计合并防御性微瑕两处：rec.count 与 rec.sec 同口径有限数字校验（畸形备份非数字/负数 count 原会经 Math.max(0,'xx') 算出 NaN 混进 statsDB；_mergeFullBackupItems 与 confirmImportData 两处同步归一为 0）；lib_meta/PREVIEW 合并循环补 Object.prototype.hasOwnProperty.call 对称防护（与统计分支口径统一，'toString' 等继承键名不再命中原型函数被当「已有记录」进入合并分支）。审·低③·sw.js V121 历史注释中残留 1 个非 ASCII 破折号改 ASCII（文件头有严格 ASCII-only 声明防无 charset 时被按 GBK 解码）；☰ 菜单抽屉（#drawer-overlay.open）展开期间按空格/方向键/R/L 原穿透触发底层练习页、Esc 也不关抽屉——keydown 拦截链在生词本分支之后补抽屉分支（Esc 收起、其余不透传、不 preventDefault——焦点在抽屉内滑杆/数字框/下拉上时原生调节照常）。升版：sw.js 缓存名 shadow_v130_offline_v53→shadow_v131_offline_v54（无 SW 逻辑改动，仅强制刷新+历史注释破折号归一）；exportProject version 131+下载名 shadow_v131.json；全量备份/生词本 JSON version 131；<title>/nav-title 统一 V131；无新增 localStorage 键 -->
@@ -81,7 +82,7 @@ sw.js 缓存名升 shadow_v94_offline_v14；exportProject/全量备份 version 9
 <!-- V87 | build:20261116 | iOS 划词入本实操修复 + 375px 小屏两行布局收尾：1) 浮条点空修复（本轮唯一实战 Bug）——iPhone 长按划好短语后手指点「＋入生词本」，系统在 touchstart 阶段就收起蓝色选区，selectionchange 的 30ms 检查先于 click 把浮条藏掉/读到空选区，报"没有选中的词"。三件套修法：① #pv-sel-add 容器加 onmousedown preventDefault（桌面按下按钮瞬间不丢划选）；② checkSelBar 把有效选中文本暂存 _pendingSel，空选区时延迟 180ms 再藏浮条（普通点空白取消只慢 0.18s 肉眼无感，窗口内新选区会刷新暂存）；③ addFromSelection 实时选区优先、暂存值兜底，dismissSelBar/hideSelBar/退出预习同步清暂存+定时器。2) 重点句设置行 375px 一线排齐——原 ~368px 超出 351px 内宽，↺ 被挤到第二行；gap 5→4px、连读钮 padding 9→7px、遍数轮新增 #focus-reps-sel 最小宽 44px、速率轮 56→50px、留白轮 76→68px、秒数框 42→38px、↺ 34→32px，总宽压到 ~324px。3) 跟读界面入口行去掉冗余"⭐N 个重点句"提示——红角标已显示数量，352px 比 351px 内宽多 1px 会把速率滚轮挤换行；updateBadge 移除 hint 逻辑与 span 元素。全量备份 version 86→87；sw.js 缓存名升 shadow_v87_offline_v7；版本号统一到 V87 -->
 <!-- V86 | build:20261116 | 外部审查修复 3 Bug + 2 优化 + 双界面布局收尾：Bug:1) iPhone/iPad 长按划选短语解锁——去掉 .pw 的 user-select:none（原触摸设备禁选锁死系统选词手柄；轻点=入生词本 与 长按拖选=浮条入本 互不干扰，onBoxTap 开头已有划选兜底）；2) 连读占用 engine.mode='FOCUS_READ'（原连读期间 mode 为 IDLE——锁屏自动暂停不生效、锁屏/耳机"播放"键误走 playOnce 打断连读变单句；现锁屏暂停开关对连读生效，锁屏播放键恢复当前句后连读链继续；stopAll 自动复位 IDLE 并联动停连读，同 PREVIEW_PLAY 先例）；3) 预习重点句 key 统一过 net.fixUrl——带中文/空格的音频链接"联网首载存未编码 URL、缓存命中回填编码 URL"导致重点句找不到（界面 0 句但数据还在）；loadFromStorage 逐条 fixUrl 比对找回旧记录，saveToStorage 顺手清理同音频旧 key 防双份漂移。优化:4) 连读最后一句播完不再干等留白直接弹"完成"（后面无未练熟句时跳过 setTimeout）；5) engine._playSeq 播放代数——快速连点"下一句/播单句"时旧 play() 晚到 resolve 不再抢注 _pendingPlayCleanup 提前暂停新句（stopAll/playSegment/_playSegmentTimed 三处接入，catch 里非 AbortError 也查代数）。布局:6) 重点句设置合并一行——连读按钮再缩小(文案缩短为"▶ 连读"/"⏹ 停止")与留白同行，去掉"遍数/速率"文字标签(滚轮选项自说明)，秒数输入框仅固定模式显示；7) 跟读界面速率滚轮选项去掉"速率 "前缀+"查看重点句"缩为"⭐ 重点句"+预习提示缩为"⭐N 个重点句"——iPhone 上速率不再被挤换行成"单独角落"，与预习模式真正同行。sw.js v6:8) install 先把旧版本缓存里的页面响应迁移进新缓存再尝试 './'（404 静默）——独立文件名部署(目录无默认首页)时 SW 也能安装成功，升级后断网仍有旧页面兜底；全量备份 version 85→86；版本号统一到 V86 -->
 <!-- V85 | build:20261116 | 跟读/重点句交互升级（预习句首尾微调机制不变）：锁屏重启修复：1) 区间循环/磨耳朵推进句时 app.saveIndex() 轻量持久化 INDEX（原只更新内存，锁屏期间页面被 iOS 回收重载后 restoreProgress 会回退到旧 INDEX——"听到50句回来又从第1句播"的主因）；2) toggleRangeLoop 改"从当前句继续"——currIndex 已在区间内时从该句起播（锁屏暂停→再点循环不再跳回区间第一句），toast 提示；3) 设置新增「锁屏自动暂停」开关（默认关，'shadow_v85_lock_pause'，hidden 且开启时 stopAll——挂机磨耳朵请保持关闭）。跟读界面：4) 速率 6 按钮条改滚轮 select（iOS 弹原生 picker）移到预习模式入口行右侧（省一整行）；5) iPhone/iPad 页码输入框点按即清空+失焦空值还原（Windows 保持原样，_isIOSDevice 含 iPadOS 伪装 Mac 检测）。重点句练习：6) 连读按钮宽度约减 30%；7) 遍数 1/2/3 与速率改滚轮 select；8) 留白设置行——「单句循环跟读留白」升级为「循环跟读留白（单句/连读）」统一控制：固定模式秒数可自定义（0.2~20s，默认 1.5s，'shadow_v85_loop_gap_sec'），连读句间/遍间隔从固定 600ms 改为跟随留白设置（calcLoopGapMs 统一计算，要回 0.6s 把秒数改成 0.6 即可），单句循环最短留白从 1s 放宽到 0.2s；9) ↺ 一键重置（遍数1/速率1.0×/留白固定1.5s，resetFocusSettings）。文案：10) 生词本提示补"长按划选短语"（iOS 划词入口此前不可发现）。全量备份 keys 并入 'shadow_v85_loop_gap_sec'/'shadow_v85_lock_pause'，version 84→85；sw.js 缓存名升 shadow_v85_offline_v5；版本号统一到 V85 -->
-<title>影子跟读 Pro V133</title>
+<title>影子跟读 Pro V134</title>
 <meta name="theme-color" content="#15803D">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -825,7 +826,7 @@ body { font-family: 'Google Sans', Roboto, sans-serif; margin: 0; padding: 0; ba
 <div id="backup-remind-bar" onclick="app._backupRemindGo()"><span id="backup-remind-text"></span><span id="backup-remind-close" onclick="event.stopPropagation(); app._backupRemindSnooze()" title="今天不再提醒">✕</span></div>
 <div class="navbar">
     <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-        <div class="nav-title">🎧 影子跟读 V133</div>
+        <div class="nav-title">🎧 影子跟读 V134</div>
         <button class="nav-help-btn" onclick="helpPage.open()" title="常用功能说明：保存/备份区别 · 完整学习流程 · 生词本 AI 补全闭环 · 字幕编辑技巧 · iPhone/iPad 贴士">❓ 说明</button>
     </div>
     <div class="mode-switch">
@@ -2271,9 +2272,9 @@ const cacheUI = {
                                 const tryOne = function(ext) { const t = (base + sfx + ext).toLowerCase(); const x = mem.files.find(function(y) { return String(y.name || '').toLowerCase() === t; }); return x ? x.url : ''; };
                                 return tryOne('.srt') || tryOne('.ass') || tryOne('.lrc');
                             };
-                            const _r1 = findSub('.eng') || findSub('');
-                            const _r2 = findSub('.engchs');
-                            const _r3 = findSub('.chs');
+                            const _r1 = _dispU(findSub('.eng') || findSub('')); // V134(中低2): 救回分支同样过 _dispU 解码——目录记忆里的 url 是百分号编码形态，原样回填中文变 %E4%… 乱码（V132 只修了 p.audioUrl/srts 的主回填，本分支漏网）
+                            const _r2 = _dispU(findSub('.engchs'));
+                            const _r3 = _dispU(findSub('.chs'));
                             if (_r1) document.getElementById('url-srt-1').value = _r1;
                             if (_r2) document.getElementById('url-srt-2').value = _r2;
                             if (_r3) document.getElementById('url-srt-3').value = _r3;
@@ -3580,6 +3581,12 @@ const engine = {
     stopAll(releaseMic = false) {
         this._playSeq++; // V86: 播放代数递增——作废所有在途 play() 的晚到回调
         this._pausedFrom = null; // V97(改6): 常规停播作废"待恢复模式"（锁屏暂停 handler 在 stopAll 之后另行写回）
+        // V134(中4c): 作废打断续播梯与打断态——用户切页/换模式/手动停播等任何 stopAll 之后：
+        // a) 在途梯的 p.then 按代数自弃（不再把 mode 拉回 FULL_PLAY 复活磨耳朵）；
+        // b) visibilitychange 回前台不再看到 _fullPauseBySys===true 在编辑页背后自动续播。
+        // （_onExternalFullPause 不走 stopAll——打断收敛仍正常挂梯不受影响）
+        this._sysResumeTk++;
+        this._fullPauseBySys = false;
         // V123(低4): 顺带清 _selfPausing 残标——fire() 触发时音频若已处于暂停态（如物理结尾先派发
         // 原生 pause 后 fire 才到），a.pause() 不派发事件、监听器无从消费，标要等 500ms 兜底才自清；
         // 停链/换句时显式归零防后续路径误判
@@ -3593,6 +3600,19 @@ const engine = {
         if (this.segTimer) { clearTimeout(this.segTimer); this.segTimer = null; }
         if (this._pendingPlayCleanup) { this._pendingPlayCleanup(); this._pendingPlayCleanup = null; }
         const a = document.getElementById('main-audio'), r = document.getElementById('record-audio');
+        // V134(中5): HTML 规范——a.pause() 同步置 paused=true 并【异步】派发 'pause' 事件；本函数此前
+        // 在事件入队后才清 _selfPausing，晚到的 pause 事件会被 #main-audio 元素监听误判「外部打断」：
+        // 正在播放时启动串烧/循环单句（入口先 stopAll 再置 _ll.on/mode='LOOP_ONE'），晚到事件看到
+        // llOn/isChain 为真直接把刚挂上的链停掉。对齐 _playSegmentTimed 句尾 fire 的既有机制：
+        // !a.paused（将真派发事件）时 pause 前打一次性屏蔽标，监听器按 selfP 消费直接返回
+        // （500ms 兜底自清——元素已暂停时不会派发事件，标自然过期）
+        if (!a.paused) {
+            try {
+                this._selfPausing = true;
+                if (this._selfPauseTmr) { clearTimeout(this._selfPauseTmr); }
+                this._selfPauseTmr = setTimeout(() => { try { this._selfPausing = false; } catch(eT) {} }, 500);
+            } catch(eArm) {}
+        }
         try { a.pause(); } catch(e) {}
         try { r.pause(); } catch(e) {}
         // V129(功能2): 一次性慢放（🐢 临时慢放 / 先慢后快第 1 遍）中途中断——元素速率回全局：
@@ -3808,9 +3828,12 @@ const engine = {
     //  结尾自动回 0 不发 ended；0.05s 末窗在息屏（RAF 冻结、timeupdate
     //  稀疏）下常被跳过，回绕后 JS 无感知：断点不清零（下轮中断会跳回上
     //  轮开头）、「播完自动下一集」也不触发。识别签名：相邻两次 tick 位置
-    //  从 ≥duration-3 直接跳到 <1.2s（原生回绕必经、正常推进不可能）。
+    //  从 ≥duration-4 直接跳到 <1.2s（原生回绕必经、正常推进不可能）。
     //  一切 seek 路径同步重置 _fullLastCt 防手动跳句被误判；dur>5 且
-    //  未暂停才判（短音频/暂停期不参与）。
+    //  未暂停才判（短音频/暂停期不参与）。V134(中低3): 末窗从 dur-3 放宽到
+    //  dur-4——锁屏 timeupdate 节流至 1–2s 配 1.5× 倍速时单次间隔可达
+    //  2.2~3.0s，恰好跨过 dur-3 检测线会漏检原生回绕（断点不清零/自动
+    //  下一集不触发）；dur>5 与各 seek 重置 _fullLastCt 仍兑底不会误判
     // ============================================================
     _detectFullNativeWrap(a, ct) {
         try {
@@ -3818,7 +3841,7 @@ const engine = {
             if (prev === null || prev === undefined || prev < 0) return false;
             const dur = (isFinite(a.duration) && a.duration > 0) ? a.duration : 0;
             if (dur <= 5 || a.paused) return false;
-            if (prev >= dur - 3 && ct >= 0 && ct < 1.2) {
+            if (prev >= dur - 4 && ct >= 0 && ct < 1.2) {
                 state.currIndex = 0;
                 try { ui.updatePractice(0); } catch(eU) {}
                 try { app.saveIndex(); } catch(eS) {}
@@ -4298,6 +4321,11 @@ const engine = {
     //  可续）。用户主动暂停（锁屏 ⏸/耳机）由 mediaSession pause handler
     //  纠正 _fullPauseBySys=false，本梯各拍守卫让位不抢播。10 分钟内最多
     //  3 梯（通话中 play 成功又被系统反复暂停的拉锔防抖）。
+    //  V134(中4): 三处状态机修正——a) 计数改「续上后连续播满 15 秒」才清
+    //  零（原 play() 一 resolve 就清，拉锔时永远 1→0→1→0 打转，上限形同虚设）；
+    //  b) run() 续播前按 _fullResumeTime 校验回 seek（iOS 中断会清零元素时间
+    //  ——原只裸 a.play() 从 00:00 重头播），loop/速率/句号/统计基准同步；
+    //  c) stopAll() 已补作废梯与打断态（切页/换模式后本梯自弃，见 stopAll）
     // ============================================================
     _armSysResumeRetry() {
         var on = true;
@@ -4311,17 +4339,34 @@ const engine = {
         var self = this, tk = ++this._sysResumeTk;
         var run = function() {
             try {
-                if (tk !== self._sysResumeTk) return; // 新梯/用户接管——本梯作废
+                if (tk !== self._sysResumeTk) return; // 新梯/用户接管——本梯作废（V134(中4c): stopAll 也递增此代数——切页/换模式后本梯自弃）
                 if (self.mode !== 'IDLE' || self._pausedFrom !== 'FULL_PLAY' || !self._fullPauseBySys) return; // 用户已自己恢复/主动暂停
                 var a = document.getElementById('main-audio');
                 if (!a || !a.src || !a.paused || a.ended) return;
+                // V134(中4b): iOS 系统中断会清零元素时间——续播前按内存断点校验回 seek（显著偏离才补，
+                // 与 resumeFullPlay 同口径）；loop/速率跟 FULL_PLAY 语义（暂停期间用户可能改过全局速率）、
+                // 句号同步到断点句（锁屏艺人行/练习页跟得上）、统计基准重置（防 seek 差值虚增时长）
+                var rt = Math.max(0, Number(self._fullResumeTime) || 0);
+                var dur = (isFinite(a.duration) && a.duration > 0) ? a.duration : 0;
+                if (dur > 0 && rt >= dur - 0.1) rt = 0; // 断点已到尾——从头续（防 seek 到 duration 边界播不动）
+                if (Math.abs(a.currentTime - rt) > 0.8) {
+                    try { a.currentTime = rt; } catch(eSk) {}
+                    try { _lastAudioTime = rt; _lastWallClock = _wallMs(); } catch(eB) {}
+                }
+                try { a.loop = true; } catch(eLp) {}
+                try { applyPlaybackRate(a, state.playbackRate); } catch(eRt) {}
+                try { self._fullLastCt = rt; } catch(eLc0) {} // 回绕检测基准同步
+                if (state.segments.length) {
+                    var fi = state.segments.findIndex(function(s) { return rt >= s.start && rt < s.end; });
+                    if (fi < 0) fi = 0;
+                    if (fi !== state.currIndex) { state.currIndex = fi; try { ui.updatePractice(fi); } catch(eU) {} try { app.saveIndex(); } catch(eS) {} }
+                }
                 if (a.duration > 0 && a.currentTime >= a.duration - 0.05) return; // 已到尾部——交给回绕/自动下一集逻辑
                 var p = a.play();
                 if (p && p.then) {
                     p.then(function() {
                         if (tk !== self._sysResumeTk || self.mode !== 'IDLE') return;
                         self._fullPauseBySys = false; // 已续上——不再是打断态（解锁回前台不再重复续）
-                        self._sysResumeArms = 0; // 用户没插手就续上了——重置拉锔计数
                         try { self._pausedFrom = null; self._lockPauseCtx = null; } catch(eLc) {}
                         self.mode = 'FULL_PLAY';
                         self._fullLastCt = a.currentTime;
@@ -4329,6 +4374,16 @@ const engine = {
                         try { self._syncFullPlayBtn(); } catch(eB) {}
                         self.startTicker();
                         try { ui.toast('📞 打断结束，已继续磨耳朵'); } catch(eT) {}
+                        // V134(中4a): 拉锔计数改「续上后连续播满 15 秒」才清零——原来 play() 一 resolve
+                        // 就清零，通话中系统反复「play 成功又立刻再暂停」时计数永远 1→0→1→0 打转，
+                        // 10 分钟 3 梯上限形同虚设；15 秒内被再次打断计数保留，第 4 次起弃梯改锁屏 ▶ 手动
+                        try {
+                            setTimeout(function() {
+                                try {
+                                    if (tk === self._sysResumeTk && self.mode === 'FULL_PLAY' && self._fullPauseBySys === false) self._sysResumeArms = 0;
+                                } catch(eTm) {}
+                            }, 15000);
+                        } catch(eTm2) {}
                     }).catch(function(e) {
                         if (e && e.name === 'NotAllowedError') { self._sysResumeTk++; return; } // 系统拦自动续播——弃梯（断点保留，▶ 手动可续）
                         // 其它失败（AbortError 等）：下一拍守卫会重判，无下一拍则自然结束
@@ -4822,6 +4877,12 @@ const ui = {
         try { app._buildShiftWheel(); app._syncShiftRow(); } catch(e0) {} // V99: 整体平移滚轮构建+回显当前累计值（空工程也要选中 0.00 而非首项 -2.00）
 
         const p = new URLSearchParams(location.search);
+        // V134(高1): ?mp3= 参数显式指定新内容——下方「启动自动恢复」必须让位：自动恢复判定并不在
+        // if(p.get('mp3'))/else 分支内（else 只回填输入框），本机已有旧集 A 会话时经 ?mp3=B 打开，
+        // 0ms 自动 restoreProgress 先把 A 载入、500ms loadFromUrl 再载 B，两条异步加载流直接竞态
+        // （A 走网络慢时超时报错叠在新页面上；B 失败时 restoreBackup 把用户拽回刚被 restoreProgress
+        // 装入的 A）——hasUrlMp3 守卫后：橙条仍保留（B 加载失败后仍有一键回旧集 A 的入口）
+        const hasUrlMp3 = !!p.get('mp3');
         if (p.get('mp3')) {
             document.getElementById('url-audio').value = p.get('mp3');
             if (p.get('srt')) document.getElementById('url-srt-1').value = p.get('srt');
@@ -4856,7 +4917,7 @@ const ui = {
                 // ticker/mediaSession 绑定等）先就位
                 let _autoResume = true;
                 try { _autoResume = localStorage.getItem('shadow_v133_auto_resume') !== '0'; } catch(eAr) {}
-                if (_autoResume && currentMp3.indexOf('blob:') !== 0) {
+                if (_autoResume && !hasUrlMp3 && currentMp3.indexOf('blob:') !== 0) { // V134(高1): !hasUrlMp3——?mp3= 显式指定新内容优先，不与 500ms 的 loadFromUrl 双加载流打架
                     app._restoreMode = 'progress';
                     setTimeout(function() { try { app.restoreProgress(); } catch(eRp) {} }, 0);
                 } else {
@@ -6213,17 +6274,24 @@ const app = {
             this.saveInput();
         }
     },
-    async loadFromUrl() {
+    // V134(高2/中3): opts 可选参——keepPlaying（自动连播专用：下载/解码/拉字幕全程旧集照常在播，
+    // 全部就绪后才停旧集换轨，不再入口就 stopAll 制造全程静默窗+AbortError），
+    // backupInputs（下一集加载专用：入口时输入框/INPUTS 已被改成下一集的值，备份需调用方
+    // 传入改写前的旧集值，失败回滚才能整集一致）
+    async loadFromUrl(opts) {
+        const _keepPlaying = !!(opts && opts.keepPlaying);
+        const _ovrBak = (opts && opts.backupInputs) ? opts.backupInputs : null;
         const mp3 = net.fixUrl(document.getElementById('url-audio').value.trim());
         const s1 = net.fixUrl(document.getElementById('url-srt-1').value.trim());
         const s2 = net.fixUrl(document.getElementById('url-srt-2').value.trim());
         const s3 = net.fixUrl(document.getElementById('url-srt-3').value.trim());
         if (!mp3) return ui.toast("请输入 MP3 链接");
-        // V84.3: 接入音频加载代数（此前 loadFromUrl 未参与 _audioLoadSeq，与离线缓存/本地导入并发时无先后保护）；
-        // 并先停旧播放链（AI/循环引擎），防加载期间旧循环监听挂在新 src 上（沿用 loadProject 模式）
         const _seq = ++state._audioLoadSeq;
         try { if (aiMode.active) aiMode.stop(); } catch(eStop) {}
-        try { engine.stopAll(); } catch(eStop2) {}
+        // V84.3: 接入音频加载代数；先停旧播放链（防加载期间旧循环监听挂在新 src 上，沿用 loadProject 模式）。
+        // V134(高2): keepPlaying（自动连播）时此处不停——旧集 FULL_PLAY 的 ticker 继续驱动旧音频在播，
+        // 媒体会话不断（iOS 锁屏不挂起进程）；停播延后到新轨真正就绪的换轨瞬间（两分支内各自处理）
+        if (!_keepPlaying) { try { engine.stopAll(); } catch(eStop2) {} }
         // 备份当前工程（含音频状态）：cancel / 加载失败时恢复，避免字幕恢复但音频还是新的"字画错配"
         const backupSegments = state.segments;
         const backupCurrIndex = state.currIndex;
@@ -6234,13 +6302,16 @@ const app = {
         const backupDatasetName = document.getElementById('main-audio').dataset.name;
         // V81: 备份 4 个 URL 输入框值 + localStorage.INPUTS + state._loadedAudioUrl，
         // 加载失败 restoreBackup 时一并还原，防输入框被中途改写后留下脏数据
-        const backupUrlInputs = {
+        // V134(中3): 下一集加载路径入口时输入框/INPUTS 已是下一集的值——调用方传入改写前的
+        // 旧集备份（backupInputs），否则失败回滚后「旧集工程+下一集输入框/INPUTS」错配：
+        // 重点句按下一集的 key 挂到旧集字幕上、SESSION!==INPUTS.mp3 启动自动恢复失配
+        const backupUrlInputs = (_ovrBak && _ovrBak.urlInputs) ? _ovrBak.urlInputs : {
             mp3: document.getElementById('url-audio').value,
             s1:  document.getElementById('url-srt-1').value,
             s2:  document.getElementById('url-srt-2').value,
             s3:  document.getElementById('url-srt-3').value
         };
-        const backupLsInputs = localStorage.getItem(CONST.INPUTS);
+        const backupLsInputs = (_ovrBak && _ovrBak.lsInputs != null) ? _ovrBak.lsInputs : localStorage.getItem(CONST.INPUTS);
         const backupSession = localStorage.getItem(CONST.SESSION); // V130(低2b/Bug1): 缓存命中分支在 await 前写 SESSION——失败回滚时一并还原（原只还原 INPUTS，残留失败条目的 SESSION 会让 refreshSubs/统计判定错位）
         const backupLoadedAudioUrl = state._loadedAudioUrl;
         // V83: 备份 _loadedAudioName（本地导入场景），加载失败时一并还原
@@ -6355,6 +6426,10 @@ const app = {
                 const { objectUrl: cacheUrl, audioBuffer: cacheDecoded } = await prepareAudioFromBlob(cached.audioBlob, cached.name || cached.audioUrl || mp3);
                 // V84.3: 代数检查前移——被更新加载取代时只回收自己刚建的 URL，不覆盖新任务的 src/state
                 if (state._audioLoadSeq !== _seq) { try { URL.revokeObjectURL(cacheUrl); } catch(e) {} return; }
+                // V134(高2): keepPlaying（自动连播）——prepareAudioFromBlob 解码（大文件可达秒级）全程旧集照常
+                // 在播、媒体会话不断；新轨就绪的此刻才停旧集换轨（静默窗缩到新轨元数据就绪的毫秒级；
+                // 手动路径入口早已 stopAll，走到这里恒为幂等空操作）
+                if (_keepPlaying) { try { engine.stopAll(); } catch(eSt3) {} }
                 state._audioObjectUrl = cacheUrl;
                 const a = document.getElementById('main-audio');
                 a.src = state._audioObjectUrl;
@@ -6424,7 +6499,7 @@ const app = {
             }
             ui.toast("正在下载音频...");
             state.audioBuffer = null; // 清空旧 audioBuffer，防"重新断句"用旧音频数据
-            const ab = await net.fetchBlobSmart(mp3);
+            const ab = await net.fetchBlobSmart(mp3, _keepPlaying ? { quiet: true } : undefined); // V134(高2): keepPlaying 后台加载不污染按钮文案
             if (state._audioLoadSeq !== _seq) return; // V84.3: 下载期间被新加载取代——放弃（blob 交给 GC）
             const audioBlob = ab;
             // 统一 decode audioBuffer（无论有无字幕），让"重新断句"可用
@@ -6439,18 +6514,36 @@ const app = {
                 }
             } catch(e) { console.warn('audioBuffer decode 失败:', e); if (state._audioLoadSeq === _seq) state.audioBuffer = null; } // V84.3: 失败清空也查号，防清掉新加载的 buffer
             if (state._audioLoadSeq !== _seq) return; // V84.3: 解码等待期间被取代——不建 objectURL 不碰 src
-            // 创建新 objectURL，不 revoke 旧的（等成功后 commitAudioSwap 再 revoke）
-            state._audioObjectUrl = URL.createObjectURL(ab);
-            document.getElementById('main-audio').src = state._audioObjectUrl;
-            ui.toast("✅ 音频下载成功！正在获取字幕...");
             // 用 allSettled: 任一字幕下载失败不阻塞其他字幕和已下载的音频
             const lt = async u => { if (!u) return null; try { return await net.fetchTextSmart(u); } catch(e) { console.warn('字幕下载失败:', u, e); return null; } };
-            const audioReadyPromise = net.waitAudioReady(document.getElementById('main-audio'));
-            const results = await Promise.allSettled([lt(s1), lt(s2), lt(s3)]);
-            const t1 = results[0].status === 'fulfilled' ? results[0].value : null;
-            const t2 = results[1].status === 'fulfilled' ? results[1].value : null;
-            const t3 = results[2].status === 'fulfilled' ? results[2].value : null;
-            await audioReadyPromise;
+            let t1 = null, t2 = null, t3 = null;
+            if (_keepPlaying) {
+                // V134(高2): 自动连播保旧集——字幕先行拉取（下载/解码/拉字幕全程旧集照常在播、媒体会话不断，
+                // iOS 锁屏不挂起进程）；全部就绪的此刻才停旧集、建新 objectURL 换轨（静默窗从「全程」缩到
+                // 新轨元数据就绪的毫秒级），换轨后 _autoFullTryStart 的 a.play() 仍在媒体会话存续期内
+                const results = await Promise.allSettled([lt(s1), lt(s2), lt(s3)]);
+                if (state._audioLoadSeq !== _seq) return; // 字幕等待期间被新加载取代——本任务作废
+                t1 = results[0].status === 'fulfilled' ? results[0].value : null;
+                t2 = results[1].status === 'fulfilled' ? results[1].value : null;
+                t3 = results[2].status === 'fulfilled' ? results[2].value : null;
+                try { engine.stopAll(); } catch(eSt3) {} // 换轨时刻——旧集停播、媒体会话即将由新集接续
+                state._audioObjectUrl = URL.createObjectURL(ab);
+                document.getElementById('main-audio').src = state._audioObjectUrl;
+                await net.waitAudioReady(document.getElementById('main-audio'));
+                if (state._audioLoadSeq !== _seq) return;
+                ui.toast('✅ 音频就绪，已换轨到下一集');
+            } else {
+                // 创建新 objectURL，不 revoke 旧的（等成功后 commitAudioSwap 再 revoke）
+                state._audioObjectUrl = URL.createObjectURL(ab);
+                document.getElementById('main-audio').src = state._audioObjectUrl;
+                ui.toast("✅ 音频下载成功！正在获取字幕...");
+                const audioReadyPromise = net.waitAudioReady(document.getElementById('main-audio'));
+                const results = await Promise.allSettled([lt(s1), lt(s2), lt(s3)]);
+                t1 = results[0].status === 'fulfilled' ? results[0].value : null;
+                t2 = results[1].status === 'fulfilled' ? results[1].value : null;
+                t3 = results[2].status === 'fulfilled' ? results[2].value : null;
+                await audioReadyPromise;
+            }
             if (state._audioLoadSeq !== _seq) return; // V84.3: 字幕下载/就绪等待期间被取代——不再写 segments/统计/回写缓存
             // 尝试用字幕解析；解析为空（HTML 错误页/格式错）时回退到智能断句
             let parsedFromSrt = false;
@@ -7819,7 +7912,10 @@ const app = {
                     cachedName = cached.name || '';
                 } else {
                     // 未命中缓存：回退网络下载
-                    audioBlob = await net.fetchBlobSmart(mp3);
+                    // V134(中低1a): quiet——自动恢复的后台下载不再把「🚀 极速加载」按钮文案改成
+                    // 「尝试直连下载…/直连失败,尝试代理…」（原 .then/.catch 都不调 setLoadBtnText('default')
+                    // 复位，文案永久滞留）；手动点橙条路径也不受影响（本来就不该动主按钮文案）
+                    audioBlob = await net.fetchBlobSmart(mp3, { quiet: true });
                 }
                 // V83.2: 用 prepareAudioFromBlob 重建带明确 MIME 的内存 Blob（解决 iOS Safari 无法直接播 IDB Blob）
                 const { objectUrl: restoreUrl, audioBuffer: restoreDecoded } = await prepareAudioFromBlob(audioBlob, cachedName || mp3);
@@ -7845,8 +7941,25 @@ const app = {
                 ui.toast('✅ 音频就绪，已恢复到第 ' + (state.currIndex + 1) + ' 句');
                 app.switchView('practice');
             }).catch(e => {
+                // V134(中低1b): 代数校验——恢复期间用户已主动加载别的音频时，旧自动恢复请求的超时/失败
+                // 不再弹误导的「❌ 音频重载失败」叠在新加载的界面上
+                if (state._audioLoadSeq !== _rpSeq) return;
+                ui.setLoadBtnText("default"); // V134(中低1a): 收尾复位（quiet 下本不会被动过，双保险）
                 ui.toast('❌ 音频重载失败：' + (e.message || e));
                 ui.updateAudioStatus();
+                // V134(中低1c): 自动恢复失败回显「▶ 继续上次」橙条——断网未缓存首开时启动本来就没挂过
+                // 橙条（restoreProgress 开头就隐藏了），失败后没有任何重试入口；代数仍归本任务时把橙条
+                // 挂回来（点它重走本函数=一键重试），手动点橙条路径原本就有橙条不受影响
+                try {
+                    if (app._restoreMode === 'progress') {
+                        let rawName = String(mp3.split('/').pop() || '').replace(/\.[^.]+$/, '');
+                        try { rawName = decodeURIComponent(rawName); } catch(eD) {}
+                        const nm = rawName.length > 20 ? rawName.substring(0, 20) + '...' : rawName;
+                        document.getElementById('restore-title').innerText = nm;
+                        document.getElementById('restore-idx').innerText = state.currIndex + 1;
+                        document.getElementById('restore-bar').style.display = 'block';
+                    }
+                } catch(eB) {}
             });
         } else {
             ui.toast('✅ 进度已恢复（请手动加载音频）');
@@ -8025,13 +8138,28 @@ const app = {
             return tryOne('.srt') || tryOne('.ass') || tryOne('.lrc');
         };
         const toDisplay = function(u) { try { return decodeURIComponent(u); } catch(eD) { return u; } };
+        // V134(中3): 先抓改写前的输入框与 localStorage.INPUTS（旧集的）——下方把输入框改成下一集并
+        // saveInput 之后才调 loadFromUrl，其入口备份读到的已是下一集的值，失败 restoreBackup 会把
+        // 「旧集 segments/音频/SESSION + 下一集输入框/INPUTS」错配在一起（重点句按下一集的 key 挂到
+        // 旧集字幕上、SESSION!==INPUTS.mp3 启动自动恢复失配）——改写前快照经 backupInputs 传入
+        const _prevUrlInputs = {
+            mp3: document.getElementById('url-audio').value,
+            s1:  document.getElementById('url-srt-1').value,
+            s2:  document.getElementById('url-srt-2').value,
+            s3:  document.getElementById('url-srt-3').value
+        };
+        const _prevLsInputs = localStorage.getItem(CONST.INPUTS);
+        // V134(高2): 本链路由磨耳朵自动连播触发（_autoFullAfterLoad 已武装且预期 URL=本 next）——
+        // loadFromUrl 传 keepPlaying：下载/解码/拉字幕全程旧集照常在播不断媒体会话，就绪后才换轨
+        let _autoNext = false;
+        try { _autoNext = !!this._autoFullAfterLoad && net.fixUrl(this._autoFullExpect || '') === net.fixUrl(next.url); } catch(eAn) {}
         document.getElementById('url-audio').value = toDisplay(next.url);
         document.getElementById('url-srt-1').value = toDisplay(findSub('.eng') || findSub(''));
         document.getElementById('url-srt-2').value = toDisplay(findSub('.engchs'));
         document.getElementById('url-srt-3').value = toDisplay(findSub('.chs'));
         this.saveInput();
         ui.toast('⏭ 正在加载下一集：' + (next.name.length > 26 ? next.name.substring(0, 26) + '…' : next.name));
-        try { this.loadFromUrl(); } catch(eL) { ui.toast('加载失败：' + (eL.message || eL)); }
+        try { this.loadFromUrl({ keepPlaying: _autoNext, backupInputs: { urlInputs: _prevUrlInputs, lsInputs: _prevLsInputs } }); } catch(eL) { ui.toast('加载失败：' + (eL.message || eL)); }
     },
     // ============================================================
     //  V133(用户Bug2b): 磨耳朵自动连播——播完当前集自动加载下一集继续。
@@ -8086,18 +8214,22 @@ const app = {
         } catch(eChk) {}
         this._autoFullAfterLoad = false; this._autoFullExpect = '';
         if (!ok) return false; // 用户手动加载/代数被接管/标记过期——不拦截正常进入流程
+        // V134(高2b): 先归零句号+清持久化断点、再切跟读页——原顺序先 switchView('practice')
+        // （内部 loadItem(state.currIndex,false) 会把下一集在 lib_meta 残留的旧 idx 写进 INDEX 和
+        // lib_meta）、之后才置 currIndex=0，且只清了内存 _fullInterrupted 未调 clearFullPlayResume
+        // 清磁盘断点；若起播失败，磁盘仍残留下一集的旧断点与旧句号（下次本集「继续磨耳朵」跳旧位置）
+        try { state.currIndex = 0; ui.updatePractice(0); this.saveIndex(); } catch(eI) {}
+        try { engine.clearFullPlayResume(); } catch(eCl) {} // 内存+lib_meta 断点同步清零（新集从 0 起播）
         this.switchView('practice');
-        try { engine._fullInterrupted = false; engine._fullResumeTime = 0; engine._fullResumeUrl = ''; } catch(eCl) {} // 新集从 0 起播（不吃下一集的旧断点）
-        try { state.currIndex = 0; ui.updatePractice(0); } catch(eI) {}
         try { ui.toast('⏭ 已进入下一集，继续磨耳朵'); } catch(eTs) {}
         try { if (engine.mode === 'IDLE') engine.toggleFullPlay(); } catch(eTp) {}
         return true;
     },
     exportProject() {
         const inputs = safeParse(localStorage.getItem(CONST.INPUTS), {});
-        const data = { version: 133, segments: state.segments, idx: state.currIndex, inputs: inputs }; // V133: 132→133（启动自动恢复 + 锁屏播放三连修复）
+        const data = { version: 134, segments: state.segments, idx: state.currIndex, inputs: inputs }; // V134: 133→134（?mp3=与自动恢复冲突/自动连播链收尾/续播梯状态机/stopAll 自身 pause 屏蔽）
         const b = new Blob([JSON.stringify(data, null, 2)]);
-        const a = document.createElement('a'); const _url = URL.createObjectURL(b); a.href=_url; a.download='shadow_v133.json'; // V133: 下载名随版本
+        const a = document.createElement('a'); const _url = URL.createObjectURL(b); a.href=_url; a.download='shadow_v134.json'; // V134: 下载名随版本
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => { try { URL.revokeObjectURL(_url); } catch(e) {} }, 1000); // 回收 objectURL 防内存泄漏
     },
@@ -8135,7 +8267,7 @@ const app = {
                 'shadow_v129_ll_rate', // V129(功能3): 串烧读词/释义 TTS 语速（0.8/0.9/1.0/1.2，默认 0.9）
                 'shadow_v133_auto_resume', 'shadow_v133_full_next', 'shadow_v133_call_resume' // V133(用户Bug1/2): 启动自动恢复/磨耳朵自动下一集/打断自动续播（均默认开）
             ];
-            var data = { type: 'shadow_full_backup', version: 133, exportedAt: new Date().toISOString(), items: {} }; // V133: 132→133（新增上面三键）
+            var data = { type: 'shadow_full_backup', version: 134, exportedAt: new Date().toISOString(), items: {} }; // V134: 133→134（无新增键）
             keys.forEach(function(k) {
                 try {
                     var v = localStorage.getItem(k);
@@ -11547,7 +11679,7 @@ const vocabBook = {
     exportJSON() {
         const list = this.list();
         if (!list.length) return ui.toast('生词本是空的，没有可导出');
-        const data = { type: 'shadow_vocab_backup', version: 133, exportedAt: new Date().toISOString(), vocab: list }; // V133: 132→133（随主版本）
+        const data = { type: 'shadow_vocab_backup', version: 134, exportedAt: new Date().toISOString(), vocab: list }; // V134: 133→134（随主版本）
         try {
             this._download([JSON.stringify(data, null, 2)], 'application/json;charset=utf-8',
                 this._exportBaseName() + '.json', '✅ 已导出生词本 JSON（' + list.length + ' 词，另一台设备「📥 导入/更新」可导入）'); // V132(审·低2b): V112 按钮已改名「📥 导入/更新」，文案同步
