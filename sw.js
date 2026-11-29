@@ -1,4 +1,11 @@
-// Shadow Reading Pro V132 Service Worker
+// Shadow Reading Pro V133 Service Worker
+// V133: No SW logic change - cache-name-only bump to force refresh (all V133 fixes live in index.html:
+//       auto-restore last session on startup behind shadow_v133_auto_resume toggle; mediaSession pause
+//       handler no longer clobbers the already-converged lock-screen resume context when the element pause
+//       event fires first (lock-screen play degraded to play-one-sentence); FULL_PLAY auto-advance to the
+//       next episode on wrap/end behind shadow_v133_full_next (native-wrap detection via adjacent tick jump,
+//       every seek path resets the detection baseline); call/WeChat-voice interruption auto-resume ladder
+//       behind shadow_v133_call_resume plus visible-auto-resume extended to all views).
 // V132: Real SW logic change: all three redirected-Response rebuild sites (install old-cache migration,
 //       install './' precache, fetch online path) now go through one shared rebuildCleanResponse() helper
 //       that deletes Content-Encoding and Content-Length from the cloned headers before constructing the
@@ -251,7 +258,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v132_offline_v55'; // V132: redirected-response rebuild strips content-encoding/length (real logic change, see header)
+var CACHE_NAME = 'shadow_v133_offline_v56'; // V133: no SW logic change, cache-name-only bump to force refresh (see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
