@@ -1,4 +1,15 @@
-// Shadow Reading Pro V133 Service Worker
+// Shadow Reading Pro V134 Service Worker
+// V134: No SW logic change - cache-name-only bump to force refresh (all V134 fixes live in index.html:
+//       ui.init skips auto-restore when a ?mp3= param is present, killing the double-load race; the
+//       auto-next-episode path keeps the old episode playing while the next one downloads/decodes
+//       (stopAll deferred to the actual track swap, no full-length silence window on iOS lock screen);
+//       _loadNextEpisodeInner passes pre-rewrite input/INPUTS backup into loadFromUrl so a failed
+//       rollback restores a consistent set; sys-resume ladder fixed (15s-stable anti-sawtooth counter,
+//       breakpoint re-seek after iOS interruption resets element time, stopAll invalidates the ladder
+//       and the interrupted flag); stopAll arms a one-shot self-pause mask so its own async 'pause'
+//       event no longer kills a just-started listen-loop/loop-one; restoreProgress net fallback goes
+//       quiet + seq-checked + failure re-shows the restore bar; cacheUI.load V119 rescue branch
+//       decodes percent-encoded URLs; native-wrap detection window widened to dur-4).
 // V133: No SW logic change - cache-name-only bump to force refresh (all V133 fixes live in index.html:
 //       auto-restore last session on startup behind shadow_v133_auto_resume toggle; mediaSession pause
 //       handler no longer clobbers the already-converged lock-screen resume context when the element pause
@@ -258,7 +269,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v133_offline_v56'; // V133: no SW logic change, cache-name-only bump to force refresh (see header)
+var CACHE_NAME = 'shadow_v134_offline_v57'; // V134: no SW logic change, cache-name-only bump to force refresh (see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
