@@ -1,4 +1,16 @@
-// Shadow Reading Pro V134 Service Worker
+// Shadow Reading Pro V136 Service Worker
+// V136: No SW logic change - cache-name-only bump to force refresh (all V136 fixes live in index.html:
+//       self-pause counter strictly paired with events - stopAll no longer zeroes the pending count at
+//       entry (double stopAll wiped it and a late event killed the running medley via listenLoopStop),
+//       the !a.paused guard branch of the pause listener now consumes one pending count (500ms blind
+//       window swallowed real external interruptions), sentence-end fire arms only while actually
+//       playing; keepPlaying auto-next: _loadedAudioUrl/audioBuffer no longer cleared during the
+//       download (stats/breakpoint persistence keep working), user-intent re-check before the track
+//       swap (pause/switch during download cancels the swap and restores inputs), _loadNextEpisodeInner
+//       awaits loadFromUrl so the re-entry lock really holds (in-flight download no longer restarted
+//       by re-wraps - the code-side cause of perceived slow downloads); resumeFullPlay ensureSeek
+//       aligned with the sys-resume ladder; _watchUntil learns per-device stop latency (EMA) and fires
+//       early to compensate - tail-pad 0 now really stops at the sentence boundary on iOS too).
 // V134: No SW logic change - cache-name-only bump to force refresh (all V134 fixes live in index.html:
 //       ui.init skips auto-restore when a ?mp3= param is present, killing the double-load race; the
 //       auto-next-episode path keeps the old episode playing while the next one downloads/decodes
@@ -269,7 +281,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v135_offline_v58'; // V135: no SW logic change, cache-name-only bump to force refresh (see header)
+var CACHE_NAME = 'shadow_v136_offline_v59'; // V136: no SW logic change, cache-name-only bump to force refresh (see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
