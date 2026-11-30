@@ -1,4 +1,15 @@
-// Shadow Reading Pro V136 Service Worker
+// Shadow Reading Pro V137 Service Worker
+// V137: cache-name bump (shadow_v136_offline_v59 -> _v60) + one fetch-handler edge fix:
+//       redirected responses with a NON-ok status (e.g. origin 301/302 -> 404) now go through
+//       rebuildCleanResponse before respondWith() - WebKit/Safari rejects a redirected:true
+//       response handed to respondWith() as a network error, so the user saw the browser
+//       error page instead of the origin's own 404 page. Not cached (only ok pages are).
+//       All other V137 fixes live in index.html (cache-level subtitle refresh, post-commit
+//       no-rollback for load failures, pause-listener pending-count consumption at the
+//       ended/physical-tail early returns, _cancelAutoFull at playback-mode entries, premature
+//       saveInput removal in _loadNextEpisodeInner, bidirectional stop-drift EMA + short-
+//       sentence comp cap, keepPlaying restoreBackup track-swap guard + no force-play during
+//       system interruptions).
 // V136: No SW logic change - cache-name-only bump to force refresh (all V136 fixes live in index.html:
 //       self-pause counter strictly paired with events - stopAll no longer zeroes the pending count at
 //       entry (double stopAll wiped it and a late event killed the running medley via listenLoopStop),
@@ -281,7 +292,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v136_offline_v59'; // V136: no SW logic change, cache-name-only bump to force refresh (see header)
+var CACHE_NAME = 'shadow_v137_offline_v60'; // V137: cache-name bump to force refresh + one fetch-handler edge fix (redirected non-ok responses, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
@@ -459,6 +470,14 @@ self.addEventListener('fetch', function(event) {
             // instead of showing the error page (fetch RESOLVES on 502/503; 4xx like 404 is a real answer, pass through)
             if (resp && resp.status >= 500 && resp.status < 600) {
                 throw new Error('HTTP ' + resp.status);
+            }
+            // V137(external review #6): redirected responses with a NON-ok status (301/302 -> 404 from the
+            // origin) - the old code only cleaned the redirected flag when resp.ok was true, then fell through
+            // to `return resp` below carrying redirected:true. Handing such a response to respondWith() is
+            // rejected as a network error by WebKit/Safari (the user sees the browser error page instead of
+            // the origin's own 404 page). Clean it the same way - but do NOT cache it (only cache ok pages).
+            if (resp && resp.redirected && !(resp && resp.ok)) {
+                return rebuildCleanResponse(resp);
             }
             // Network success - clone the response and cache one copy (same-origin only)
             if (resp && resp.ok) {
