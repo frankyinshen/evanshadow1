@@ -1,4 +1,14 @@
-// Shadow Reading Pro V137 Service Worker
+// Shadow Reading Pro V138 Service Worker
+// V138: No SW logic change - cache-name-only bump to force refresh (all V138 fixes live in index.html:
+//       refreshSubs/_refreshSubsToCache merged into ONE awaited idbCache.put with audioBlob repackaged
+//       into a fresh in-memory Blob before the write - re-putting the IDB disk-handle Blob back to the
+//       same key invalidated the handle in WebKit/Safari, so the immediate "load from cache" hit
+//       NotReadableError and was rolled back as a bogus load failure (user had to load another audio
+//       first and come back); _applyNewSegments gained opts.skipCacheSync (no _syncCacheSegments /
+//       _cacheSyncTimer second write); cacheUI.load clears a pending _cacheSyncTimer at entry and
+//       retries a flaky IDB blob read once after re-getting the record; subtitle source resolution
+//       gained a 3rd fallback (dir-memory shadow_v115_sb_hist, same-directory validated) and deleted
+//       server subtitle slots no longer keep stale text). No new localStorage keys.
 // V137: cache-name bump (shadow_v136_offline_v59 -> _v60) + one fetch-handler edge fix:
 //       redirected responses with a NON-ok status (e.g. origin 301/302 -> 404) now go through
 //       rebuildCleanResponse before respondWith() - WebKit/Safari rejects a redirected:true
@@ -292,7 +302,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v137_offline_v60'; // V137: cache-name bump to force refresh + one fetch-handler edge fix (redirected non-ok responses, see header)
+var CACHE_NAME = 'shadow_v138_offline_v61'; // V138: cache-name-only bump to force refresh (all V138 fixes live in index.html, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
