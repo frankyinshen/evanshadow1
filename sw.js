@@ -1,4 +1,14 @@
-// Shadow Reading Pro V138 Service Worker
+// Shadow Reading Pro V139 Service Worker
+// V139: No SW logic change - cache-name-only bump to force refresh (all V139 fixes live in index.html:
+//       the twelfth external review of V138 found 1 medium + 5 low issues, all fixed in index.html -
+//       _refreshSubsToCache now also syncs the previous-session STORAGE/INDEX/in-memory segments when
+//       SESSION matches the refreshed audio but no audio is loaded (restoreProgress would have reloaded
+//       the OLD subtitle and a later save()/_syncCacheSegments would overwrite the refreshed cache;
+//       loadFromUrl would also false-positive the "local modifications detected" dialog); cacheUI.load
+//       uses the re-get pRetry record for metadata after the blob-read retry; _refreshSubsToCache deletes
+//       the legacy non-normalized PREVIEW key after migrating it; loadFromUrl's finally resets the load
+//       button only when its own audio-load-seq is still current; cacheUI.load/restoreProgress/loadProject
+//       hide the editor tune-bar on audio switch; cacheUI.render escapes error text. No new localStorage keys.)
 // V138: No SW logic change - cache-name-only bump to force refresh (all V138 fixes live in index.html:
 //       refreshSubs/_refreshSubsToCache merged into ONE awaited idbCache.put with audioBlob repackaged
 //       into a fresh in-memory Blob before the write - re-putting the IDB disk-handle Blob back to the
@@ -302,7 +312,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v138_offline_v61'; // V138: cache-name-only bump to force refresh (all V138 fixes live in index.html, see header)
+var CACHE_NAME = 'shadow_v139_offline_v62'; // V139: cache-name-only bump to force refresh (all V139 fixes live in index.html, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
