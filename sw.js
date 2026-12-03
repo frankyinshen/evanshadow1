@@ -1,4 +1,16 @@
-// Shadow Reading Pro V139 Service Worker
+// Shadow Reading Pro V140 Service Worker
+// V140: No SW logic change - cache-name-only bump to force refresh (all V140 fixes live in index.html:
+//       the proofing closed-loop - per-row right-edge play button driving a continuous-play flow
+//       (tap=play this sentence then auto-advance strictly by each sentence's CURRENT start/end,
+//       tap-again=stop and stay for fixing, tap another row=switch the flow over, long-press=
+//       retry the current sentence without breaking the flow); signed start/end offset wheels
+//       (-3.0..+3.0s, 0.1 step) with optional auto-listen after each change
+//       (shadow_v140_ed_autolisten, on by default, included in full backup); proof-done marks
+//       (auto on timeline writes + manual toggle, stored per-audio in lib_meta proofIdx/proofDone
+//       with +-1.5s nearest remap on subtitle refresh); auto-locate the last proofed sentence
+//       when entering the editor; a "next sentence" button closing the listen-fix-save-jump
+//       loop; a boundary-align helper for overlapping neighbors; a "finish proofing" jump back
+//       to the export area. Subtitle source-change detection deferred to V141 per user decision.)
 // V139: No SW logic change - cache-name-only bump to force refresh (all V139 fixes live in index.html:
 //       the twelfth external review of V138 found 1 medium + 5 low issues, all fixed in index.html -
 //       _refreshSubsToCache now also syncs the previous-session STORAGE/INDEX/in-memory segments when
@@ -312,7 +324,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v139_offline_v62'; // V139: cache-name-only bump to force refresh (all V139 fixes live in index.html, see header)
+var CACHE_NAME = 'shadow_v140_offline_v63'; // V140: cache-name-only bump to force refresh (all V140 fixes live in index.html, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
