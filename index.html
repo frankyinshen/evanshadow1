@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<!-- V141 | build:20261204 | 校对闭环实测反馈修复：定位/徽章/连播交互/重叠提醒四组共 11 项（保持 V139 前与 sw.js 离线机制稳定，仅必要精准修改）。一·校对定位与状态持久化：1) switchView('editor') 的 _syncEdJumpCur/_proofLocate 移到 #editor-view display 赋值【之后】（原写在前——隐藏容器中 row.scrollIntoView({block:'center'}) 完全失效且白白消耗 _proofJumped，切进编辑页从不定位）；_proofIdx 口径放宽——连播播放过（_edFlowPlay）/选中/改轴过（edTuneSel/updateSeg/_proofMark）哪怕未修改时间轴也记为上次校对句。2) 新增 app._proofRefreshAllBadges()（就地更新已有 #ed-row-i 的 .idx-badge ed-proofed 类与 ✓ 文案及 #proof-count，不重建 #editor-list）——_proofLazyInit 读出新音频数据后、restoreProgress() 音频就绪、cacheUI.load 同步块、#audio-file 本地导入更新 _loadedAudioUrl 后调用：自动恢复/继续上次/本地导入的 ✓ 徽章与统计不再缺失。3) 持久化边界：_proofLazyInit 覆盖 _proofUrl 前先 flush 旧音频挂起进度（防抖窗内切音频丢最后 800ms）；visibilitychange(hidden) 补 if(app._proofT) _proofFlushNow()；_proofRemap 仅原 proofIdx>=0 才重映射（原 -1 保持 -1 不再重置 0 触发假定位，内存/存储两分支同口径）；loadFromUrl 缓存命中分支 _loadedAudioUrl/_loadedAudioName 提前到 localStorage.SESSION 同一同步块（V128 审10 同款——防 _fetchSubsIfMissing→_applyNewSegments→_proofRemap 读到空串/上一集 URL）；_proofDone 恒初始化 new Set()（空串/blob: 仅会话内有效不落盘，local:// 本地导入实际持久化到 lib_meta——edProofToggle 移除误导拦截文案，未绑定可持久化 URL 时 toast 注明仅本会话有效）；loadProject 显式清空内存校对状态（防 _proofUrl==='' 时早退残留旧工程标记）；_proofRemap 无音频 URL 的内存态调用（importSub k=0）仍重映射内存 _proofDone/_proofIdx 仅跳过写 lib_meta。4) 结构操作同步校对状态：delSeg/splitSeg/mergeSeg 按 previewMode.starredIndices 同口径映射 _proofDone/_proofIdx 并 _proofSchedule、applyReAnalyze 重建断句清空、_edPush 快照纳入 proofDone/proofIdx、edUndo 恢复并 _proofSchedule、_proofSyncStats 统计过滤 0<=idx<segments.length 兜底防 done>total。二·连播流交互：5) #ed-undo-fab 撤销胶囊挪左下角（left:18px/right:auto/bottom:20px——彻底避开右侧一整列 .ed-flow-btn，滚动不再挡 ⏹）。6) 连播句间停顿 ~800ms（末句除外；停顿定时器 _edFlow._gapTmr 在 _edFlowStop/_edFlowPlay 起播两处清理，stopAll 经钩子连带清理；停顿期 _edFlow.idx 停在刚播完那句——用户察觉切点不准点 ⏹ 即停并停留在该句弹微调条；到点校验 tk&&on 后播下一句；末句跳过停顿直接收尾提示）。7) 连播当前句始终滚到页面中间（_edFlowMark 改 scrollIntoView({block:'center',behavior:'smooth'})）+ 起播收起微调条（_edBarHide——列表紧凑不抖动；⏹ 停止停留或手动点行号徽章时再 edTuneSel(i,true) 展开）+ 移除微调条「⏭ 下一句」按钮 #edt-next 与冗余 app.edFlowNext（每行右缘 ▶ 已覆盖）。8) 长按/短按重构：播放中再点本行=停止并停留的判定从 _edFlowDown 移到 _edFlowUp（按下时快照 _edFlowDownSame，松手 !LongFired 时处理——原在 Down 立即停并吞 up 使长按 0.4s 重听 100% 不可达）；_edFlowDown 统一 400ms 长按定时器，长按回调先记 wasPlayingThis=(on&&idx===i) 再 stopAll 重武装（true→_edFlowPlay(i,false) 重听当前句播完停顿续流，false→_edFlowPlay(i,true) 仅单听）；_edFlowUp/_edListenUp 非触摸分支标志位为真直接 return（500ms 定时器复位——非 cancelable 触摸后合成 mouseup 不再二次触发立即自停）；_edFlowCancel touchcancel 无条件起 500ms 复位定时器；_edFlowPlay 对 start/end isFinite 防护（脏数据不静默死链）；delSeg/splitSeg/mergeSeg/addNewRow/edUndo 在流播中先真停流 _edFlowStop(true,false)（删改掉的句不再出声）。三·按钮重排：9) 移除顶部统计行 #ed-done-btn（顶部只留「已校 X/N」统计标签），#editor-list 底部「+ 添加空行」旁新增醒目「✅ 校对完成 · 回顶部导出字幕 ⬆️」（保留 id=ed-done-btn，点击停连播+flush 校对进度+平滑滚回顶部 #ed-export-box 闪烁高亮）；CSS .ed-flash 同时覆盖 #ed-export-box 与 #ed-done-btn（连播末句底部按钮闪烁正常）。四·全面重叠提醒+对齐/滚轮细节：10) 新增 _edSyncOvlRow(k)——seg[k-1].end-seg[k].start>0.005 亮 start 框、seg[k].end-next.start>0.005 亮 end 框（分侧琥珀底 .ed-ovl）、行 .sub-meta 挂「⚠️ 重叠」小标记 .ed-ovl-tag（无重叠隐藏）；ui.renderEditor 渲染全行时全量检测；updateSeg/edTuneSigned/edTuneReset/edAlignBoundary 改完时间 _edSyncOvlAround 刷 k-1/k/k+1 三行+选中句在其中时同步 _edTuneRefresh（解除重叠旧行琥珀底立即熄灭）；滚轮重叠警告整合进「句首/句尾偏移」toast（不再被抢压覆盖）。11) edAlignBoundary 原子性——先收集两侧可执行修改（各自守 0.3s 句长），确认至少一侧可改才 _edPush 落盘/改 DOM/标 _proofMark/_edTuneRefresh（原双侧重叠一侧过短 return 留下未保存半成品+空撤销快照）；edTuneSigned 参考 previewMode.tuneWheel 接入 2.5s 同句合并撤销窗口（updateSeg 增可选 noPush 参，edTuneReset/edUndo 复位 _edTuneMergeIdx/_edTuneMergeAt 窗口）+写入前与 updateSeg 同口径预检（校验失败不留空撤销步）+自动试听仅在音频就绪（a&&a.src&&a.src!==location.href）时触发（无音频纯编辑字幕不再每拨一次弹「音频未就绪」）+去掉 updateSeg 之后重复的 this.save()。升版：sw.js 缓存名 shadow_v140_offline_v63→shadow_v141_offline_v64（无 SW 逻辑改动，仅强制刷新拿新 HTML）；exportProject version 140→141+下载名 shadow_v141.json；全量备份 version 141（无新增 localStorage 键，shadow_v140_ed_autolisten 键名不变）；生词本 JSON version 141；<title>/nav-title 统一 V141 -->
 <!-- V140 | build:20261203 | 校对闭环（听—改—存—跳）落地，用户方案五件 + 边界防撞两件。功能1·行右缘连播键+点按打断/续播状态机：每行右侧新增 42px 圆形 ▶ 键（单手拇指热区；sub-actions 行内原「▶ 试听」移除，拆分/合并/删除保留），连播流 _edFlow{on,idx,tk,single}——点按=从该句起播、播完自动接下一句（每次换句重读最新 start/end，起止严格按当前句；复用 engine._playSegmentTimed 纯播放链不占 engine.mode、不碰锁屏/打断状态机）；播放中再点本行=立即停止并停留（打断方便改轴，同时选中该句弹微调条）；点其他行=流切到那行续播；长按≈0.4s=重听当前句（不打断流：重播完照常接下一句；流未开时长按=只单听这一句不连播 single 模式）；播到末句流自然收尾→toast 引导+「✅ 完成校对」闪烁；任何 stopAll 全停入口（切页/切句/起其它模式/微调条试听）经 stopAll 钩子终止流（_edFlowStop(true,true) 无重入：先置 on=false 再 stopAll）；触摸/鼠标双轨去重用独立标志位 _edFlowByTouch（不与微调条试听按钮互扰，模式照抄 _edListenDown）。功能2·微调条四滚轮并两轮带符号：句首/句尾各一滚轮（-3.0=提前~+3.0=延后、0.1 步进、仍为相对原始时间 _os/_oe 的绝对偏移幂等语义），375px 更宽裕；滚轮松手写入（复用 updateSeg 校验链+补记基准）后按「改完自动试听」开关自动按新起止精确播本句（shadow_v140_ed_autolisten 持久化、默认开、编辑页设置行开关、并入全量备份）；「↺ 重置」去 confirm 弹窗（25 步撤销栈兜底误点）。功能3·微调条「⏭ 下一句」钮：选中下一句并连播——听—改—存—跳闭环的「跳」。功能4·校对进度记忆（lib_meta 扩展 proofIdx/proofDone 按音频 URL、800ms 防抖 _proofSchedule 落盘、只写 lib_meta 不触发含音频 Blob 的缓存回写）：选中句/连播游标即校对位置（edTuneSel/_edFlowPlay 记 _proofSetIdx）；下次进编辑页自动滚动+高亮定位上次句并 toast「已定位到第 X 句」（每音频一次 _proofJumped）；renderEditor 头懒加载 _proofLazyInit（换音频重读），本地导入音频无 URL 不持久化仅本会话。功能5·已校对标记：任一时间轴写入成功（updateSeg 时间分支，含滚轮/手输）自动打 ✓ _proofMark；微调条「✓ 校对」手动可切换 edProofToggle；行号徽章绿底加 ✓、统计行「已校 X/N」；换字幕时 proofDone/proofIdx 按 ±1.5s 就近重映射同 ⭐ 口径（_applyNewSegments 内存路径 + _refreshSubsToCache 缓存级路径双接入 _proofRemap；内存态未加载时直接重映射 lib_meta 存储层）。功能6·「✅ 完成校对」收尾（统计行按钮）：flush 校对进度+平滑滚回顶部导出字幕区（#ed-export-box 闪烁高亮）+toast 引导导出（导出 SRT 文件名沿用原字幕名、可直接放回原目录替换原文件；离线缓存经 _syncCacheSegments 本就同步为新轴）；字幕源在服务器无法从客户端写回替换（无上传 API）——导出+手动放回即等效闭环。功能7·边界防撞增强：重叠时行内 start/end 输入框琥珀底（.ed-ovl）+微调条「↔ 对齐」亮出（仅重叠时显示）——一键收边界 edAlignBoundary（先快照后改动：优先动当前句、句长不足 0.3s 时改动邻句端，双向均守 0.3s 句长规则；输入框回显/撤销栈/校对标记/锁屏断点/平移快照联动）。字幕变更检测（origHash/localHash/后台静默比对）按用户决定顺延 V141 单独做稳。升版：sw.js 缓存名 shadow_v139_offline_v62→shadow_v140_offline_v63（无 SW 逻辑改动，仅强制刷新拿新 HTML）；exportProject version 140+下载名 shadow_v140.json；全量备份 version 140（keys 新增 shadow_v140_ed_autolisten）；生词本 JSON version 140；<title>/nav-title 统一 V140 -->
 <!-- V139 | build:20261201 | 第十二份外部复查（对 V138 整体审查）1 中危 + 5 低危全部采纳落地，sw.js 本次无缺陷不动逻辑仅升版。中危·未加载音频但 SESSION===want 时缓存级刷新不同步上次会话工程：重开页面且「🚀 启动自动恢复」关闭/未触发时，ui.init 已把旧字幕从 STORAGE 载入 state.segments 而 _loadedAudioUrl 为空；用户在离线缓存页对该音频点「↻ 刷新字幕」走 _refreshSubsToCache——只更新了 IDB（segments/srts）与 PREVIEW/生词/lib_meta，CONST.STORAGE 与内存 state.segments 仍是旧字幕，两条后续路径被旧字幕污染：①点「▶ 继续上次」restoreProgress 从 STORAGE 读回旧字幕、音频就绪后任一次 app.save()→_syncCacheSegments（SESSION===want 过守卫）把旧字幕反写覆盖刚刷新好的 IDB 缓存（成果被静默吞掉）；②点「🚀 极速加载」backupSegments（旧 STORAGE 快照）≠cached.segments（新字幕）且 SESSION===mp3——误弹「💾 检测到本地有修改」。修法：_refreshSubsToCache 写库与重映射完成后，检测 SESSION 归一化===want 且 _loadedAudioUrl 为空即把 STORAGE/INDEX 与内存工程一并换到新字幕（currIndex 按 ±1.5s 就近重映射与 lib_meta 句号平移同口径、_revealIdx/循环区间/subFileNames 按「切换内容」口径重置、previewMode 重读已重映射的 PREVIEW 进内存并刷角标、renderEditor 走 noSave 不触发 _scheduleCacheSync 的 1.5s 防抖回写——避免多余 IDB get/put 与 Safari/WebKit 句柄窗口），toast 补「上次会话的工程字幕已同步为新字幕」；失败仅 console.warn 保留旧字幕（用户仍可点「▶ 加载使用」加载新字幕）。低危五件：a) cacheUI.load 首次 prepareAudioFromBlob 抛错重取 pRetry 重试解码成功后，后续 segments/srts/name/_fetchSubsIfMissing/_ensureCacheSegments 仍用旧 p——改 let p，重试成功 p=pRetry（首次 get 与并发写重叠时旧 p 元数据可能滞后）；b) _refreshSubsToCache 兼容命中旧未归一 PREVIEW 键 k 后写回新键 pvKey 未删旧键（previewMode.saveToStorage 有 delete all[k] 清理，此处遗漏同音频双份数据漂移）——命中旧键时同步 delete pvAll[k]；c) loadFromUrl 被并发请求取代后提前 return 的旧任务 finally 无条件复位加载按钮（btn.disabled=false/spin 隐藏/setLoadBtnText），把第 2 次进行中的按钮提前恢复可点、转圈动画提前隐藏——finally 补 state._audioLoadSeq===_seq 代数守卫（被取代不碰按钮，接管的新任务完成时自己的 finally 复位）；d) 编辑页微调条 _edSelIdx 在切换音频时不统一收起——loadFromUrl 入口先清空 segments 再 renderEditor({noSave:true}) 天然经 _edTuneRefresh 收起，而 cacheUI.load/restoreProgress/loadProject 直接替换 segments 后调 renderEditor，新音频长度>i 时第 i 句带着展开的微调条和高亮——三入口在 renderEditor 前补 app._edBarHide()（_refreshSubsToCache 的会话同步块同款）；e) cacheUI.render 异常分支『加载失败: 』+(e.message||e) 直接拼 innerHTML（serverBrowser V136 已 escapeHTML，此处漏网）——统一过 ui.escapeHTML。升版：sw.js 缓存名 shadow_v138_offline_v61→shadow_v139_offline_v62（无 SW 逻辑改动，仅强制刷新拿新 HTML）；exportProject version 139+下载名 shadow_v139.json；全量备份/生词本 JSON version 139；<title>/nav-title 统一 V139；无新增 localStorage 键（pvOldKey/sessSynced 均函数内局部变量） -->
 <!-- V138 | build:20261201 | 用户实测主诉「刷新字幕成功后立即点『▶ 加载使用』报『加载失败，原工程已恢复』，须先加载别的音频再回来才成功」根因修复。V137 已打通「未加载条目直接缓存级刷新」，但两条刷新路径（refreshSubs 活动工程分支/_refreshSubsToCache 缓存级分支）回写 IDB 时都把【从 IDB 读出的磁盘句柄 Blob】原样 put 回同一主键——Safari/WebKit 对这种句柄引用式回写存在换装窗口（NotReadableError/UnknownError），紧接着 cacheUI.load 的 prepareAudioFromBlob await blob.arrayBuffer() 正撞上失效句柄→catch→误报「加载失败」并 restoreBackup 回滚刚刷新成功的工程；活动工程分支更是三连写（srts 一次 put→_applyNewSegments 里 _syncCacheSegments 再 get+put→app.save 排 1.5s _cacheSyncTimer 第三次 put），并发窗口更长。修法五件：①写回前把 p.audioBlob 经 arrayBuffer() 重打包为脱离 IDB 句柄的独立内存 Blob（type 走 inferAudioMime(p.name||p.audioUrl, 原type)）再 put——新记录落的是全新序列化数据，后续 get 拿到干净句柄；原句柄已坏读不出来时保留原样照旧 put 不阻断；②两条路径合并为【同一对象 p 上同时更新 srts（仅 download 分支）与 segments=segs 的单次 await idbCache.put】，put 彻底完成后再做重映射/UI 刷新/提示；活动工程分支先清挂着的 _cacheSyncTimer（防 1.5s 后第三次写）；③_applyNewSegments 增可选 opts.skipCacheSync——活动工程分支传 true：不再触发 _syncCacheSegments 与 _cacheSyncTimer 二次回写（localStorage 进度照落：STORAGE/INDEX/lib_meta 与 save() 同口径），缓存列表直接 cacheUI.render()；④cacheUI.load 入口先清 app._cacheSyncTimer（编辑页残留防抖定时器恰在加载期间触发回写同 key 正是高危窗口），prepareAudioFromBlob 失败时重取一次记录重试（瞬态句柄失效多数已自愈，防可自愈瞬态被误报成「加载失败」回滚工程）；⑤字幕来源三级解析统一 _subSrcUrl（两分支共用）：缓存 srts[i].url → 输入框（#url-audio 归一化后等于本条目音频才回退 #url-srt-(i+1)，V99 同音频校验保留）→ 仍无来源按 cacheUI.load V119 救回逻辑从目录记忆 shadow_v115_sb_hist（校验同目录）以 .eng/.engchs/.chs × .srt/.ass/.lrc 配对补齐——音频先缓存、字幕后上传/当初 404 连 URL 都没存下的条目「重新下载」现在也有来源。槽位残留修复：download 分支里服务器已删除的字幕 2/3（有来源 u 但拉取为 null）不再保留旧 text（原「恢复原始」会退回已删文本回魂），改存 {url:u,text:null,size:0}；连来源都没有的槽位存 null；字幕1 有 URL 却拉取/解析失败仍按 V99 整体中止不覆盖。活动工程分支不再被「当前没有字幕工程」拦截（音频已加载但字幕为空正是需要刷新救回的场景）。收尾口径：活动工程分支 toast「已重新下载字幕并直接生效（共 N 句）」+「切到『练习』即可跟读，无需再点『▶ 加载使用』」（预习/重点句状态同步由 _applyNewSegments 既有口径承担）；缓存级分支 toast「离线字幕已更新（共 N 句），现在点『▶ 加载使用』即为新字幕」（⭐重映射/生词对齐明细随行），不动内存工程/不切页/不跳预习；两分支 put 后均 vocabBook._copySubCache.delete(want)。V137 的六处顺带修复（pause 计数配对/_cancelAutoFull 七入口/_loadNextEpisodeInner 提前 saveInput 删除/_stopDriftMs 双向 EMA+短句补偿上限/keepPlaying 回滚换轨守卫/sw.js 重定向 4xx 剥标）核验在位未动。升版：sw.js 缓存名 shadow_v137_offline_v60→shadow_v138_offline_v61（无 SW 逻辑改动，仅强制刷新拿新 HTML）；exportProject version 138+下载名 shadow_v138.json；全量备份/生词本 JSON version 138；<title>/nav-title 统一 V138；无新增 localStorage 键（opts 形参/_prep/pRetry 均函数内局部） -->
@@ -88,7 +89,7 @@ sw.js 缓存名升 shadow_v94_offline_v14；exportProject/全量备份 version 9
 <!-- V87 | build:20261116 | iOS 划词入本实操修复 + 375px 小屏两行布局收尾：1) 浮条点空修复（本轮唯一实战 Bug）——iPhone 长按划好短语后手指点「＋入生词本」，系统在 touchstart 阶段就收起蓝色选区，selectionchange 的 30ms 检查先于 click 把浮条藏掉/读到空选区，报"没有选中的词"。三件套修法：① #pv-sel-add 容器加 onmousedown preventDefault（桌面按下按钮瞬间不丢划选）；② checkSelBar 把有效选中文本暂存 _pendingSel，空选区时延迟 180ms 再藏浮条（普通点空白取消只慢 0.18s 肉眼无感，窗口内新选区会刷新暂存）；③ addFromSelection 实时选区优先、暂存值兜底，dismissSelBar/hideSelBar/退出预习同步清暂存+定时器。2) 重点句设置行 375px 一线排齐——原 ~368px 超出 351px 内宽，↺ 被挤到第二行；gap 5→4px、连读钮 padding 9→7px、遍数轮新增 #focus-reps-sel 最小宽 44px、速率轮 56→50px、留白轮 76→68px、秒数框 42→38px、↺ 34→32px，总宽压到 ~324px。3) 跟读界面入口行去掉冗余"⭐N 个重点句"提示——红角标已显示数量，352px 比 351px 内宽多 1px 会把速率滚轮挤换行；updateBadge 移除 hint 逻辑与 span 元素。全量备份 version 86→87；sw.js 缓存名升 shadow_v87_offline_v7；版本号统一到 V87 -->
 <!-- V86 | build:20261116 | 外部审查修复 3 Bug + 2 优化 + 双界面布局收尾：Bug:1) iPhone/iPad 长按划选短语解锁——去掉 .pw 的 user-select:none（原触摸设备禁选锁死系统选词手柄；轻点=入生词本 与 长按拖选=浮条入本 互不干扰，onBoxTap 开头已有划选兜底）；2) 连读占用 engine.mode='FOCUS_READ'（原连读期间 mode 为 IDLE——锁屏自动暂停不生效、锁屏/耳机"播放"键误走 playOnce 打断连读变单句；现锁屏暂停开关对连读生效，锁屏播放键恢复当前句后连读链继续；stopAll 自动复位 IDLE 并联动停连读，同 PREVIEW_PLAY 先例）；3) 预习重点句 key 统一过 net.fixUrl——带中文/空格的音频链接"联网首载存未编码 URL、缓存命中回填编码 URL"导致重点句找不到（界面 0 句但数据还在）；loadFromStorage 逐条 fixUrl 比对找回旧记录，saveToStorage 顺手清理同音频旧 key 防双份漂移。优化:4) 连读最后一句播完不再干等留白直接弹"完成"（后面无未练熟句时跳过 setTimeout）；5) engine._playSeq 播放代数——快速连点"下一句/播单句"时旧 play() 晚到 resolve 不再抢注 _pendingPlayCleanup 提前暂停新句（stopAll/playSegment/_playSegmentTimed 三处接入，catch 里非 AbortError 也查代数）。布局:6) 重点句设置合并一行——连读按钮再缩小(文案缩短为"▶ 连读"/"⏹ 停止")与留白同行，去掉"遍数/速率"文字标签(滚轮选项自说明)，秒数输入框仅固定模式显示；7) 跟读界面速率滚轮选项去掉"速率 "前缀+"查看重点句"缩为"⭐ 重点句"+预习提示缩为"⭐N 个重点句"——iPhone 上速率不再被挤换行成"单独角落"，与预习模式真正同行。sw.js v6:8) install 先把旧版本缓存里的页面响应迁移进新缓存再尝试 './'（404 静默）——独立文件名部署(目录无默认首页)时 SW 也能安装成功，升级后断网仍有旧页面兜底；全量备份 version 85→86；版本号统一到 V86 -->
 <!-- V85 | build:20261116 | 跟读/重点句交互升级（预习句首尾微调机制不变）：锁屏重启修复：1) 区间循环/磨耳朵推进句时 app.saveIndex() 轻量持久化 INDEX（原只更新内存，锁屏期间页面被 iOS 回收重载后 restoreProgress 会回退到旧 INDEX——"听到50句回来又从第1句播"的主因）；2) toggleRangeLoop 改"从当前句继续"——currIndex 已在区间内时从该句起播（锁屏暂停→再点循环不再跳回区间第一句），toast 提示；3) 设置新增「锁屏自动暂停」开关（默认关，'shadow_v85_lock_pause'，hidden 且开启时 stopAll——挂机磨耳朵请保持关闭）。跟读界面：4) 速率 6 按钮条改滚轮 select（iOS 弹原生 picker）移到预习模式入口行右侧（省一整行）；5) iPhone/iPad 页码输入框点按即清空+失焦空值还原（Windows 保持原样，_isIOSDevice 含 iPadOS 伪装 Mac 检测）。重点句练习：6) 连读按钮宽度约减 30%；7) 遍数 1/2/3 与速率改滚轮 select；8) 留白设置行——「单句循环跟读留白」升级为「循环跟读留白（单句/连读）」统一控制：固定模式秒数可自定义（0.2~20s，默认 1.5s，'shadow_v85_loop_gap_sec'），连读句间/遍间隔从固定 600ms 改为跟随留白设置（calcLoopGapMs 统一计算，要回 0.6s 把秒数改成 0.6 即可），单句循环最短留白从 1s 放宽到 0.2s；9) ↺ 一键重置（遍数1/速率1.0×/留白固定1.5s，resetFocusSettings）。文案：10) 生词本提示补"长按划选短语"（iOS 划词入口此前不可发现）。全量备份 keys 并入 'shadow_v85_loop_gap_sec'/'shadow_v85_lock_pause'，version 84→85；sw.js 缓存名升 shadow_v85_offline_v5；版本号统一到 V85 -->
-<title>影子跟读 Pro V140</title>
+<title>影子跟读 Pro V141</title>
 <meta name="theme-color" content="#15803D">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -674,9 +675,10 @@ body { font-family: 'Google Sans', Roboto, sans-serif; margin: 0; padding: 0; ba
 .idx-badge.ed-proofed { background: #E6F4EA; color: #137333; } /* V140: 已校对——徽章绿底带 ✓，多批次修轴一眼分清哪句调准过 */
 .sub-item.ed-proof-here { box-shadow: inset 0 0 0 2px var(--green); } /* V140: 进编辑页定位上次校对句的临时高亮 */
 .time-input.ed-ovl { background: #FFF3E0; border-color: #F9AB00; } /* V140: 相邻句重叠——行内输入框琥珀底（微调条信息行变橙之外行级可见） */
-#ed-export-box.ed-flash { animation: edflash 1.2s ease 2; }
+.ed-ovl-tag { color: #B06000; font-size: 11px; font-weight: 800; margin-left: 6px; white-space: nowrap; flex-shrink: 0; } /* V141(四10): 行级「⚠️ 重叠」小标记（挂 .sub-meta 时间区，分侧亮琥珀底，解除即移除） */
+#ed-export-box.ed-flash, #ed-done-btn.ed-flash { animation: edflash 1.2s ease 2; } /* V141(三9): 底部「校对完成」钮同款闪烁（连播末句/完成时高亮） */
 @keyframes edflash { 0%, 100% { box-shadow: none; } 50% { box-shadow: 0 0 0 4px var(--primary); } }
-.ed-ops-line { display: flex; gap: 6px; margin-top: 8px; align-items: center; flex-wrap: wrap; } /* V140: 微调条操作行（试听/下一句/对齐/重置）独立一行，375px 自动折行不挤信息行 */
+.ed-ops-line { display: flex; gap: 6px; margin-top: 8px; align-items: center; flex-wrap: wrap; } /* V140: 微调条操作行（试听/对齐/重置，V141 起「下一句」移除）独立一行，375px 自动折行不挤信息行 */
 /* 编辑界面微调工具条 V97(改3): fixed 屏幕底部改内联卡片——紧跟所调句子的下方；句首/句尾改预习同款滚轮，复用 .pt-* 样式 */
 #ed-tune-bar { background: #F0F7FF; border: 1.5px solid var(--primary); border-radius: 12px; padding: 10px 6px 8px; margin: 8px 0; } /* V97(改3): 左右 10→6px——375px 下两分组(160×2+gap) 差 1px 折行，收到 6px 后一行放下 */
 .edt-listen { border: none; background: var(--primary); color: #fff; border-radius: 8px; padding: 6px 10px; min-height: 36px; font-size: 12px; font-weight: 800; cursor: pointer; flex-shrink: 0; }
@@ -754,7 +756,7 @@ body { font-family: 'Google Sans', Roboto, sans-serif; margin: 0; padding: 0; ba
 .rv-done { text-align: center; padding: 30px 10px; }
 .rv-done-num { font-size: 40px; font-weight: 800; color: var(--preview); }
 /* V113(需求6): 编辑页右下角悬浮撤销胶囊——仅编辑页且有撤销历史时显示（_edSyncUndoBtns 控制） */
-#ed-undo-fab { position: fixed; right: 18px; bottom: 24px; z-index: 900; display: none; align-items: center; border: none; background: #202124; color: #fff; border-radius: 999px; padding: 10px 16px; font-size: 13px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.3); -webkit-appearance: none; appearance: none; font-family: inherit; }
+#ed-undo-fab { position: fixed; left: 18px; right: auto; bottom: 20px; z-index: 900; display: none; align-items: center; border: none; background: #202124; color: #fff; border-radius: 999px; padding: 10px 16px; font-size: 13px; font-weight: 800; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.3); -webkit-appearance: none; appearance: none; font-family: inherit; }
 #ed-undo-fab:active { background: #444; }
 /* SW 更新提示条（审7） */
 #sw-update-bar { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 8000; background: #137333; color: #fff; padding: calc(10px + env(safe-area-inset-top, 0px)) 48px 10px 16px; font-size: 14px; font-weight: 700; cursor: pointer; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,.25); } /* V97(外审10): 顶边距并入安全区（PWA 独立窗口不被状态栏/灵动岛遮挡）；右侧 48px 留给 ✕ 关闭 */
@@ -843,7 +845,7 @@ body { font-family: 'Google Sans', Roboto, sans-serif; margin: 0; padding: 0; ba
 <div id="backup-remind-bar" onclick="app._backupRemindGo()"><span id="backup-remind-text"></span><span id="backup-remind-close" onclick="event.stopPropagation(); app._backupRemindSnooze()" title="今天不再提醒">✕</span></div>
 <div class="navbar">
     <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-        <div class="nav-title">🎧 影子跟读 V140</div>
+        <div class="nav-title">🎧 影子跟读 V141</div>
         <button class="nav-help-btn" onclick="helpPage.open()" title="常用功能说明：保存/备份区别 · 完整学习流程 · 生词本 AI 补全闭环 · 字幕编辑技巧 · iPhone/iPad 贴士">❓ 说明</button>
     </div>
     <div class="mode-switch">
@@ -964,7 +966,6 @@ body { font-family: 'Google Sans', Roboto, sans-serif; margin: 0; padding: 0; ba
                 <input type="number" id="ed-jump" min="1" placeholder="句号↵" style="width:64px;padding:4px 6px;border:1px solid #ddd;border-radius:8px;font-size:12px;font-family:inherit;text-align:center;" onkeydown="app.edJumpKey(event)" title="输入句号回车直接跳到该句（选中并弹出微调条，范围 1-末句）">
                 <button class="btn-mini" id="ed-jump-cur" onclick="app.edJumpCur()" title="一键定位当前练习句（正式跟读正在练/停的那句）——选中并弹出微调条；不用先记句号再手输">📍 当前句</button>
                 <span style="font-size:12px;color:#137333;font-weight:700;white-space:nowrap;" title="已校对 ✓ 的句子数（改过时间轴自动打，微调条可手动切换）">已校 <span id="proof-count">0/0</span></span>
-                <button class="btn-mini" id="ed-done-btn" onclick="app.edProofDone()" title="校对收尾：回到顶部导出字幕区——导出即修正后时间轴（文件名沿用原字幕名），可直接放回原目录替换原文件">✅ 完成校对</button>
                 <button class="btn-mini" id="ed-undo-top" onclick="app.edUndo()" disabled style="opacity:0.45;cursor:not-allowed;" title="没有可撤销的操作">↩ 撤销</button> <!-- V113(需求6): 字幕编辑撤销（有历史时显示步数） -->
                 <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;">
                     <input type="text" id="ed-search" placeholder="🔍 搜句子↵" style="width:118px;padding:4px 8px;border:1px solid #ddd;border-radius:8px;font-size:12px;font-family:inherit;" onkeydown="app.edSearchKey(event)" title="输入文本回车定位下一个匹配句（字幕 1/2/3 都搜）；再按回车或点右侧按钮跳下一处，循环查找">
@@ -975,6 +976,8 @@ body { font-family: 'Google Sans', Roboto, sans-serif; margin: 0; padding: 0; ba
         <div id="editor-list"></div>
         <div style="text-align:center;padding:20px 20px 150px;">
             <button class="btn-file" style="display:inline-flex;width:auto;border:1px dashed #ccc;" onclick="app.addNewRow()">+ 添加空行</button>
+            <!-- V141(三9): 完成校对入口挪到列表底部——校对动线滑到底即达（原顶部统计行太靠上）；点击停连播+flush 校对进度+平滑滚回顶部导出区并闪烁 -->
+            <button class="btn-file green" id="ed-done-btn" style="display:inline-flex;width:auto;border:none;margin-left:10px;" onclick="app.edProofDone()" title="校对收尾：停止连播、保存校对进度，平滑回到顶部导出字幕区——导出即修正后时间轴（文件名沿用原字幕名），可直接放回原目录替换原文件">✅ 校对完成 · 回顶部导出字幕 ⬆️</button>
         </div>
     </div>
 
@@ -1692,8 +1695,9 @@ body { font-family: 'Google Sans', Roboto, sans-serif; margin: 0; padding: 0; ba
 <!-- V94: 编辑界面时间轴微调工具条（点序号徽章选中后弹出，fixed 底部不占列表高度） -->
 <div id="ed-tune-bar" style="display:none;">
     <!-- V140: 四滚轮并两轮带符号（-3.0=提前 ~ +3.0=延后、0.1 步进，仍为相对原始时间的绝对偏移幂等语义）
-         + 松手自动试听（可关）+ ⏭ 下一句（听—改—存—跳的「跳」）+ ✓ 校对标记（改轴自动打、手动可切换）
-         + ↔ 对齐（重叠才亮出）+ ↺ 重置（无弹窗，撤销栈兜底）+ ✕ 收起 -->
+         + 松手自动试听（可关）+ ✓ 校对标记（改轴自动打、手动可切换）
+         + ↔ 对齐（重叠才亮出）+ ↺ 重置（无弹窗，撤销栈兜底）+ ✕ 收起；
+         V141(二7): 移除「⏭ 下一句」钮——每行右缘 ▶ 连播键已覆盖跳句，微调条精简为 试听/对齐/重置 -->
     <div class="pt-line pt-wheel-line">
         <span class="pt-group">
             <span class="pt-name">句首</span>
@@ -1715,7 +1719,6 @@ body { font-family: 'Google Sans', Roboto, sans-serif; margin: 0; padding: 0; ba
         <button class="edt-listen" id="edt-listen" title="短按=精确本句（核对切点）；长按≈0.5秒=扩边听感+上一句尾/下一句头各约1.5s（校对拆分点接得顺不顺）；播放中点按=停止"
             ontouchstart="app._edListenDown(event)" ontouchend="app._edListenUp(event)" ontouchcancel="app._edListenCancel(event)"
             onmousedown="app._edListenDown(event)" onmouseup="app._edListenUp(event)" onmouseleave="app._edListenCancel(event)">▶ 试听</button>
-        <button class="pt-mini pt-reset" id="edt-next" onclick="app.edFlowNext()" title="选中下一句并连播——听—改—存—跳闭环的「跳」">⏭ 下一句</button>
         <button class="pt-mini pt-reset" id="edt-align" onclick="app.edAlignBoundary()" title="本句与相邻句时间重叠——一键收边界（优先动当前句，句长不足 0.3s 时动邻句端，均守 0.3s 句长规则）" style="display:none">↔ 对齐</button>
         <button class="pt-mini pt-reset" id="edt-reset" onclick="app.edTuneReset()" title="滚轮归零：恢复本句原始时间（误点可 ↩ 撤销）">↺ 重置</button>
     </div>
@@ -2331,6 +2334,7 @@ const cacheUI = {
             // _fullResetForNewAudio（内部 _fullKey() 读 state._loadedAudioUrl——先 reset 会按旧音频 key 恢复断点）
             state._loadedAudioUrl = net.fixUrl(p.audioUrl || ''); // V81: 缓存加载成功，记录用于统计；V125(中危1): 与 SESSION 同步归一化
             state._loadedAudioName = ''; // V83.1: 清空本地文件名，防锁屏标题残留
+            try { app._proofLazyInit(); app._proofRefreshAllBadges(); } catch(ePfA) {} // V141(一2): 「▶ 加载使用」同步换音频——重读校对状态并就地刷徽章（后续 renderEditor 亦带 ✓，幂等双保险）
             try { engine._fullResetForNewAudio(); } catch(eFp) {} // V115.2(审查1中高): 离线缓存加载/「▶ 继续上次」恢复磨耳朵断点、音频 A→B 内存旧断点不重置（对齐 loadFromUrl 两分支/restoreProgress/loadProject/#audio-file/ui.init）
             app.addHistory(net.fixUrl(p.audioUrl || '')); // V127(低3): 与 loadFromUrl 同口径归一化——文件名含空格/中文/+&,= 时未归一条目去重匹配不上，历史下拉框出现同一文件两条
             previewMode.clearForNewAudio(p.audioUrl || '');
@@ -5278,6 +5282,8 @@ const ui = {
                 '<button class="ed-flow-btn" id="edflow-' + i + '" aria-label="连播本句" title="点按：从本句连播（播完自动接下一句，严格按各句当前起止时间）；播放中再点=停止停留；长按≈0.4秒=重听当前句（不打断连播）" ontouchstart="app._edFlowDown(event,' + i + ')" ontouchend="app._edFlowUp(event,' + i + ')" ontouchcancel="app._edFlowCancel(event)" onmousedown="app._edFlowDown(event,' + i + ')" onmouseup="app._edFlowUp(event,' + i + ')" onmouseleave="app._edFlowCancel(event)">▶</button>';
             l.appendChild(d);
         });
+        // V141(四10): 渲染全部行时即运行一次重叠检测标记（k-1 尾压 k 首亮 start 框、k 尾压 k+1 首亮 end 框、行挂 ⚠️）
+        try { for (let _k2 = 0; _k2 < state.segments.length; _k2++) { app._edSyncOvlRow(_k2); } } catch(eOv6) {}
         // 更新 max 但保留用户已设的循环区间，仅在越界时 clamp
         const len = state.segments.length;
         const startEl = document.getElementById('loop-start');
@@ -5857,8 +5863,9 @@ const ui = {
 const app = {
     // ============ V94: 编辑界面时间轴微调（底部工具条） ============
     _edSelIdx: null, _edPlaying: false, _edLTimer: null, _edLongFired: false, _edByTouch: false, _edTouchResetTimer: null, _edLX: null, _edLY: null,
-    _edFlow: { on: false, idx: -1, tk: 0, single: false }, _edFlowPrev: -1, _edFlowLp: null, _edFlowLongFired: false, _edFlowByTouch: false, _edFlowTouchT: null, _edFlowLX: null, _edFlowLY: null, // V140: 连播流状态（tk=代数令牌；_edFlowPrev=当前高亮行）
+    _edFlow: { on: false, idx: -1, tk: 0, single: false, _gapTmr: null }, _edFlowPrev: -1, _edFlowLp: null, _edFlowLongFired: false, _edFlowByTouch: false, _edFlowTouchT: null, _edFlowLX: null, _edFlowLY: null, _edFlowDownSame: false, // V140: 连播流状态（tk=代数令牌；_edFlowPrev=当前高亮行）；V141: _gapTmr=句间停顿定时器、_edFlowDownSame=按下时正在播本行（松手停止-停留判定上移）
     _proofDone: null, _proofIdx: -1, _proofUrl: '', _proofT: null, _proofJumped: false, // V140: 校对进度（lib_meta 持久层按音频 URL；_proofDone=null 表示未加载/本地音频不持久化）
+    _edTuneMergeIdx: null, _edTuneMergeAt: 0, // V141(四11): 编辑页滚轮 2.5s 同句合并撤销窗口（参考 previewMode._tunePushIdx/_tunePushAt）
     _edHist: [], // V113(需求6): 字幕编辑撤销栈（上限 25 步）——mergeSeg/splitSeg/delSeg/addNewRow/updateSeg/applyReAnalyze/importSub 执行前推快照
     // 点序号徽章：选中/取消选中（再点同徽章或 ✕ 收起）；换选原位切换
     // ============ V107(提案7): 编辑页句号跳转 + 文本搜索定位 ============
@@ -6056,6 +6063,39 @@ const app = {
         if (si) si.value = s.toFixed(2);
         if (ei) ei.value = e2.toFixed(2);
     },
+    // V141(四10): 行级重叠标记——seg[k-1].end 超 seg[k].start 亮 start 框、seg[k].end 超 next.start 亮 end 框
+    // （分侧琥珀底 .ed-ovl），行 .sub-meta 挂「⚠️ 重叠」小标记（解除即熄灭移除）；renderEditor 渲染全行时全量跑，
+    // updateSeg/滚轮/重置/对齐改时间后经 _edSyncOvlAround 刷 k-1/k/k+1 三行
+    _edSyncOvlRow(k) {
+        try {
+            const segs = state.segments, cur = segs[k];
+            if (!cur) return;
+            const row = document.getElementById('ed-row-' + k);
+            if (!row) return;
+            const prev = segs[k - 1], next = segs[k + 1];
+            const ovlS = !!(prev && isFinite(prev.end) && isFinite(cur.start) && prev.end - cur.start > 0.005);
+            const ovlE = !!(next && isFinite(next.start) && isFinite(cur.end) && cur.end - next.start > 0.005);
+            const si = document.getElementById('start-input-' + k), ei = document.getElementById('end-input-' + k);
+            if (si) si.classList.toggle('ed-ovl', ovlS);
+            if (ei) ei.classList.toggle('ed-ovl', ovlE);
+            let tag = row.querySelector('.ed-ovl-tag');
+            if (ovlS || ovlE) {
+                if (!tag) {
+                    tag = document.createElement('span');
+                    tag.className = 'ed-ovl-tag';
+                    tag.title = '本句与相邻句时间重叠——可在微调条点「↔ 对齐」一键收边界';
+                    const meta = row.querySelector('.sub-meta');
+                    if (!meta) return;
+                    meta.appendChild(tag);
+                }
+                tag.innerText = '⚠️ 重叠' + (ovlS && ovlE ? '↔' : (ovlS ? '←' : '→'));
+            } else if (tag) { tag.remove(); }
+        } catch(eOv7) {}
+    },
+    _edSyncOvlAround(i) { // V141(四10): 改完时间刷 k-1/k/k+1 三行重叠标记（含解除熄灭）；选中句在其中时同步刷微调条（信息行变橙/「↔ 对齐」亮出）
+        if (this._edSelIdx != null && Math.abs(this._edSelIdx - i) <= 1) { try { this._edTuneRefresh(); } catch(eTr2) {} }
+        [i - 1, i, i + 1].forEach(function(k) { if (k >= 0 && k < state.segments.length) this._edSyncOvlRow(k); }, this);
+    },
     // V140: 带符号滚轮微调——一轮管双向（负=提前、正=延后），语义与旧四轮一致（相对原始时间 _os/_oe 的
     // 绝对偏移、幂等不随 iOS picker 连环累计），写入仍复用 updateSeg（校验/自动联动/还原输入框同一条路径）；
     // 写入成功后补记基准（updateSeg 的 V93 清基准规则是给手输定的"重定基准"），松手后按「改完自动试听」
@@ -6087,7 +6127,35 @@ const app = {
             this._edTuneRefresh();
             return;
         }
-        this.updateSeg(this._edSelIdx, which, String(target)); // 校验失败会 toast+还原输入框，seg 未变
+        // V141(四11): 写入前预检（与 updateSeg 同口径短查——预检拦下直接 return 不再进 updateSeg 重复弹），
+        // 预检过了才推撤销快照——避免校验失败留下「空撤销步」
+        const _other = (which === 'start') ? seg.end : seg.start;
+        if (typeof _other === 'number' && isFinite(_other)) {
+            const _lenWill = (which === 'start') ? (_other - target) : (target - _other);
+            if (_lenWill < 0.3) { ui.toast('句长至少 0.3s（当前将变 ' + _lenWill.toFixed(2) + 's）'); this._edTuneRefresh(); return; }
+            if (which === 'start' && target < 0) { ui.toast('起点不能为负数'); this._edTuneRefresh(); return; }
+            if (which === 'start' && target >= _other) { ui.toast('开始时间必须小于结束时间'); this._edTuneRefresh(); return; }
+            if (which === 'end' && target <= _other) { ui.toast('结束时间必须大于开始时间'); this._edTuneRefresh(); return; }
+        }
+        if (which === 'end' && state.autoSyncNextStart && this._edSelIdx + 1 < state.segments.length
+            && isFinite(state.segments[this._edSelIdx + 1].end) && isFinite(state.segments[this._edSelIdx + 1].start)) {
+            const _pre = Math.round((target + 0.01) * 100) / 100;
+            const _nl = state.segments[this._edSelIdx + 1].end - state.segments[this._edSelIdx + 1].start;
+            if (_nl >= 0.3 && (state.segments[this._edSelIdx + 1].end - _pre) < 0.3) {
+                ui.toast('句尾延后会挤掉下一句（下一句至少留 0.3s，本句句尾最多 ' + (state.segments[this._edSelIdx + 1].end - 0.31).toFixed(2) + 's）');
+                this._edTuneRefresh();
+                return;
+            }
+        }
+        // V141(四11): 连续滚轮 2.5s 同句合并撤销窗口（参考 previewMode.tuneWheel——iOS picker 连环 change 不刷满 25 步栈）；
+        // 快照由这里自管，updateSeg 传 noPush 跳过其内部 _edPush（防双份快照）
+        const _now = Date.now();
+        if (this._edTuneMergeIdx !== this._edSelIdx || !this._edTuneMergeAt || (_now - this._edTuneMergeAt) > 2500) {
+            this._edPush('微调第 ' + (this._edSelIdx + 1) + ' 句时间', this._edSelIdx);
+            this._edTuneMergeIdx = this._edSelIdx;
+        }
+        this._edTuneMergeAt = _now;
+        this.updateSeg(this._edSelIdx, which, String(target), { noPush: true }); // 校验链/联动/还原输入框照旧走 updateSeg
         const after = (which === 'start') ? seg.start : seg.end;
         if (Math.abs(after - target) < 0.001) { // 写入成功（未被校验拦下）——补记原始时间
             if (which === 'start' && seg._os === undefined) seg._os = base;
@@ -6095,13 +6163,22 @@ const app = {
             // 调回原始值 → 撤销记录（与"停在 0"分支合成完整语义）
             if (which === 'start' && seg._os !== undefined && Math.abs(seg.start - seg._os) < 0.001) delete seg._os;
             if (which === 'end' && seg._oe !== undefined && Math.abs(seg.end - seg._oe) < 0.001) delete seg._oe;
-            this.save();
-            this._scheduleCacheSync(15000); // V90: 滚轮连续转动合并成一次缓存回写；V101(外审二10): 移入写入成功分支——校验失败不再白排一次
-            ui.toast((which === 'start' ? '句首' : '句尾') + (v === 0 ? ' 归零（恢复原始时间）→ ' : (v > 0 ? ' 延后 ' + v + 's → ' : ' 提前 ' + Math.abs(v) + 's → ')) + target.toFixed(2) + 's');
-            // V140: 松手自动试听——按新起止精确播一遍本句（编辑页设置行开关，默认开）。
-            // 流播放中被滚轮打断=进入「改」态（单句试听），改完点「⏭ 下一句」续流——听—改—存—跳闭环。
-            if (this._edAutoListenOn()) { try { this._edListenFire(false); } catch(eL) {} }
+            this._scheduleCacheSync(15000); // V90: 滚轮连续转动合并成一次缓存回写；updateSeg 末尾的 save() 已落 STORAGE（不再重复）
+            // V141(四10): 重叠警告整合进本条 toast（updateSeg 里的 _warnOverlap 先弹会被紧随的偏移 toast 抢压覆盖——
+            // 改为这里算出拼在后面，一次看清）
+            let _ovTxt = '';
+            try {
+                const _cg2 = state.segments[this._edSelIdx], _pv2 = state.segments[this._edSelIdx - 1], _nx2 = state.segments[this._edSelIdx + 1];
+                let _ov2 = 0;
+                if (_pv2 && isFinite(_pv2.end) && _cg2.start < _pv2.end) _ov2 = Math.max(_ov2, _pv2.end - _cg2.start);
+                if (_nx2 && isFinite(_nx2.start) && _cg2.end > _nx2.start) _ov2 = Math.max(_ov2, _cg2.end - _nx2.start);
+                if (_ov2 > 0.005) _ovTxt = '；⚠️ 与相邻句重叠 ' + (Math.round(_ov2 * 100) / 100).toFixed(2) + 's——点「↔ 对齐」收边界';
+            } catch(eOv8) {}
+            ui.toast((which === 'start' ? '句首' : '句尾') + (v === 0 ? ' 归零（恢复原始时间）→ ' : (v > 0 ? ' 延后 ' + v + 's → ' : ' 提前 ' + Math.abs(v) + 's → ')) + target.toFixed(2) + 's' + _ovTxt);
+            // V141(四11): 松手自动试听仅音频就绪时触发——无音频纯编辑字幕不再每拨一次滚轮都弹「音频未就绪」
+            if (this._edAutoListenOn() && a && a.src && a.src !== location.href) { try { this._edListenFire(false); } catch(eL) {} }
         }
+        try { this._edSyncOvlAround(this._edSelIdx); } catch(eOv9) {} // V141(四10): k-1/k/k+1 三行重叠标记联动（解除即熄灭）
         this._edTuneRefresh();
     },
     // V97(改3): 重置本句到原始时间（同预习 tuneReset；与滚轮配对）
@@ -6114,12 +6191,14 @@ const app = {
         this._edPush('重置第 ' + (this._edSelIdx + 1) + ' 句时间', this._edSelIdx); // V128(审9): 重置接入撤销栈——原直接写回 _os/_oe 并删基准字段，误点「↺ 重置」后「↩ 撤销」救不回（编辑页手改/滚轮/合并拆分删除加行均入栈）
         // V130(低3): 复位滚轮合并窗口——同 previewMode.tuneReset（预习页共用同一条栈，窗口状态也是 previewMode 的）
         try { previewMode._tunePushIdx = null; previewMode._tunePushAt = 0; } catch(eTw) {}
+        this._edTuneMergeIdx = null; this._edTuneMergeAt = 0; // V141(四11): 复位编辑页滚轮合并窗口（同 V130(低3) previewMode 口径——否则 2.5s 内再拨跳过 _edPush 丢一步撤销）
         if (seg._os !== undefined) seg.start = seg._os;
         if (seg._oe !== undefined) seg.end = seg._oe;
         delete seg._os; delete seg._oe;
         this.save();
         this._scheduleCacheSync(15000);
         try { this._dropShiftSnap(); } catch(eSn) {} // V101(外审二4): 重置改过时间——平移快照作废
+        try { this._edSyncOvlAround(this._edSelIdx); } catch(eOvA) {} // V141(四10): 重置回原始时间——上下三行重叠标记同步（解除即熄灭）
         this._edTuneRefresh();
         ui.toast('↺ 已恢复原始时间');
     },
@@ -6165,7 +6244,7 @@ const app = {
         if (e && e.type === 'touchend') {
             try { if (e.cancelable) e.preventDefault(); } catch(err) {}
             this._edTouchReset(); // V96(外审·小7): touchend 后 500ms 复位，见 _edTouchReset 注释
-        } else if (this._edByTouch) { this._edByTouch = false; }
+        } else if (this._edByTouch) { return; } // V141(二8): 触摸刚发生（合成 mouseup 二次触发防护，同 _edFlowUp）——复位交给 _edTouchReset 的 500ms 定时器
         const p = (e && e.changedTouches && e.changedTouches[0]) || (e && { clientX: e.clientX, clientY: e.clientY }) || null;
         if (p && this._edLX != null) {
             const dx = p.clientX - this._edLX, dy = p.clientY - this._edLY;
@@ -6233,13 +6312,17 @@ const app = {
         const a = document.getElementById('main-audio');
         const s = state.segments[i];
         if (!s || !a || !a.src) { this._edFlowStop(true, false); return ui.toast('音频未就绪'); }
+        if (this._edFlow._gapTmr) { clearTimeout(this._edFlow._gapTmr); this._edFlow._gapTmr = null; } // V141(二6): 起播即清残留句间停顿（长按重听/切句起播）
         const tk = this._edFlow.tk;
         this._edFlow.idx = i;
         this._edFlow.single = !!single;
         try { this._proofSetIdx(i); } catch(ePx2) {} // 连播游标即校对位置
         this._edFlowMark(i);
         const self = this;
-        engine._playSegmentTimed({ start: Math.max(0, s.start), end: s.end }, function() {
+        // V141(二8): 脏数据防护——start/end 非有限数时钳到安全值（NaN 不再进 _playSegmentTimed 静默死链）
+        const st = isFinite(s.start) ? Math.max(0, s.start) : 0;
+        const en = isFinite(s.end) ? s.end : st;
+        engine._playSegmentTimed({ start: st, end: en }, function() {
             if (self._edFlow.tk !== tk || !self._edFlow.on) return; // 被打断/被取代——接管者自管
             if (self._edFlow.single) { self._edFlowStop(true, false); return; } // 单听模式（长按流未开）：播完即止
             self._edFlowAdvance();
@@ -6250,15 +6333,23 @@ const app = {
     },
     _edFlowAdvance() {
         const i = this._edFlow.idx + 1;
-        if (i >= state.segments.length) { // 播完最后一句——闭环收尾，引导回导出区
+        if (i >= state.segments.length) { // 播完最后一句——闭环收尾，引导回导出区（末句跳过停顿直接收尾）
             this._edFlowStop(true, false);
             try { this._proofFlushNow(); } catch(eFp) {}
-            ui.toast('已播完最后一句——点「✅ 完成校对」回到导出区');
+            ui.toast('已播完最后一句——到底部点「✅ 校对完成 · 回顶部导出字幕」');
             const db = document.getElementById('ed-done-btn');
             if (db) { try { db.classList.remove('ed-flash'); void db.offsetWidth; db.classList.add('ed-flash'); } catch(eD) {} }
             return;
         }
-        this._edFlowPlay(i);
+        // V141(二6): 句间停顿 ~800ms——听感上分清两句切点；停顿期 _edFlow.idx 保持刚播完的那句
+        // （察觉切点不准点 ⏹ 即停并停留在该句弹微调条）；到点校验 tk&&on（被停/被接管不误播）
+        const self = this, tk = this._edFlow.tk;
+        if (this._edFlow._gapTmr) { clearTimeout(this._edFlow._gapTmr); this._edFlow._gapTmr = null; }
+        this._edFlow._gapTmr = setTimeout(function() {
+            self._edFlow._gapTmr = null;
+            if (self._edFlow.tk !== tk || !self._edFlow.on) return;
+            self._edFlowPlay(i);
+        }, 800);
     },
     _edFlowMark(i) { // 播放行高亮 + 行键 ▶→⏹ + 跟随滚动（nearest：已可见时不扰动）
         try {
@@ -6269,7 +6360,7 @@ const app = {
                 if (pb) pb.innerText = '▶';
             }
             const r = document.getElementById('ed-row-' + i);
-            if (r) { r.classList.add('ed-flowing'); try { r.scrollIntoView({ block: 'nearest' }); } catch(eS) {} }
+            if (r) { r.classList.add('ed-flowing'); try { r.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch(eS) {} } // V141(二7): 当前句滚到页面中间（原 nearest 贴边不显眼）
             const b = document.getElementById('edflow-' + i);
             if (b) b.innerText = '⏹';
             this._edFlowPrev = i;
@@ -6287,25 +6378,11 @@ const app = {
         this._edFlowPrev = -1;
     },
     _edFlowStop(quiet, skipStop) {
+        if (this._edFlow._gapTmr) { clearTimeout(this._edFlow._gapTmr); this._edFlow._gapTmr = null; } // V141(二6): 句间停顿定时器一并清（stopAll 钩子/手动停/收尾都走这里）
         this._edFlow.on = false; this._edFlow.tk++; this._edFlow.single = false;
         this._edFlowUnmark();
         if (!skipStop) { try { engine.stopAll(); } catch(eS) {} }
         if (!quiet) ui.toast('已停止连播');
-    },
-    edFlowNext() { // 微调条「⏭ 下一句」——听—改—存—跳闭环的「跳」：选中下一句并连播
-        if (!state.segments.length) return ui.toast('请先加载内容');
-        const i = (this._edSelIdx != null ? this._edSelIdx : (this._edFlow.idx >= 0 ? this._edFlow.idx : -1)) + 1;
-        if (i >= state.segments.length) {
-            this._edFlowStop(true, false);
-            ui.toast('已是最后一句——点「✅ 完成校对」回到导出区');
-            const db = document.getElementById('ed-done-btn');
-            if (db) { try { db.classList.remove('ed-flash'); void db.offsetWidth; db.classList.add('ed-flash'); } catch(eD) {} }
-            return;
-        }
-        try { engine.stopAll(); } catch(eSt) {}
-        try { this.edTuneSel(i, true); } catch(eSel) {}
-        this._edFlow.on = true; this._edFlow.tk++; this._edFlow.single = false;
-        this._edFlowPlay(i);
     },
     _edFlowDown(e, i) { // 触摸/鼠标双轨去重（模式照抄 _edListenDown，独立标志位防与微调条试听按钮互扰）
         if (e && e.type === 'touchstart') {
@@ -6316,24 +6393,20 @@ const app = {
         const p = (e && e.touches && e.touches[0]) || (e && e.changedTouches && e.changedTouches[0]) || (e && { clientX: e.clientX, clientY: e.clientY }) || null;
         this._edFlowLX = p ? p.clientX : null; this._edFlowLY = p ? p.clientY : null;
         this._edFlowLongFired = false;
-        // 播放中点本行=立即停止并停留（打断改轴；顺手选中该句弹微调条方便直接改）
-        if (this._edFlow.on && this._edFlow.idx === i) {
-            this._edFlowStop(true, false);
-            try { this.edTuneSel(i, true); } catch(eSel) {}
-            this._edFlowLongFired = true; // 吞掉本次 up 的短按
-            return;
-        }
+        // V141(二8): 「播放中再点本行=停止并停留」的判定移到 _edFlowUp 松手时（按下时快照 _edFlowDownSame）——
+        // 原在 Down 里立即停并吞 up，长按 0.4s 重听路径 100% 不可达
+        this._edFlowDownSame = !!(this._edFlow.on && this._edFlow.idx === i);
         const self = this;
         clearTimeout(this._edFlowLp);
         this._edFlowLp = setTimeout(function() { // 长按≈0.4s=重听当前句（不打断流：重播完照常接下一句）
             self._edFlowLongFired = true;
+            // V141(二8): stopAll 经钩子会把流置 off——先记按下时是否正在播本句，重武装后按原流态续
+            const wasPlayingThis = !!(self._edFlow.on && self._edFlow.idx === i);
             try { engine.stopAll(); } catch(eSt) {} // stopAll 钩子已停旧流/旧句——下面重新武装
-            const cur = self._edFlow.on ? self._edFlow.idx : i;
             self._edFlow.on = true; self._edFlow.tk++; self._edFlow.single = false;
-            if (self._edFlowLongWasOn) { self._edFlowPlay(cur); } // 流开着——重播当前句，播完照常接下一句
-            else { self._edFlowPlay(i, true); } // 流未开——只单听这一句不连播（single 模式播完即止）
+            if (wasPlayingThis) { self._edFlowPlay(i, false); } // 流开着且正在播本句——重听当前句，播完停顿后照常接下一句
+            else { self._edFlowPlay(i, true); } // 流未开或长按的是其它行——仅单听这一句不连播（single 播完即止）
         }, 400);
-        this._edFlowLongWasOn = this._edFlow.on;
     },
     _edFlowUp(e, i) {
         if (e && e.type === 'touchend') {
@@ -6341,7 +6414,7 @@ const app = {
             if (this._edFlowTouchT) clearTimeout(this._edFlowTouchT);
             const self0 = this;
             this._edFlowTouchT = setTimeout(function() { self0._edFlowByTouch = false; self0._edFlowTouchT = null; }, 500);
-        } else if (this._edFlowByTouch) { this._edFlowByTouch = false; }
+        } else if (this._edFlowByTouch) { return; } // V141(二8): 触摸刚发生（非 cancelable touchstart 未拦成、浏览器补发合成 mouseup）——直接 return 由 500ms 定时器复位，防合成事件二次触发立即自停
         const p = (e && e.changedTouches && e.changedTouches[0]) || (e && { clientX: e.clientX, clientY: e.clientY }) || null;
         if (p && this._edFlowLX != null) {
             const dx = p.clientX - this._edFlowLX, dy = p.clientY - this._edFlowLY;
@@ -6350,40 +6423,72 @@ const app = {
         clearTimeout(this._edFlowLp);
         if (this._edFlowLongFired) return; // 长按已触发，不补发短按
         if (!state.segments[i]) return;
-        // 短按=从本句起连播（流开着点别的行=流切到那行续播）
+        // V141(二8): 播放中短按本行=停止并停留（_edFlowDown 里的按下快照）——顺手选中该句弹微调条方便直接改轴；
+        // 停顿期内点 ⏹ 同样停并停留在刚播完的那一句（停顿期 idx 不动）
+        if (this._edFlowDownSame) {
+            this._edFlowStop(true, false);
+            try { this.edTuneSel(i, true); } catch(eSel) {}
+            return;
+        }
+        // 短按=从本句起连播（流开着点别的行=流切到那行续播）；V141(二7): 起播收起微调条保持列表紧凑不抖动——
+        // ⏹ 停止停留或手动点行号徽章时再展开该句微调条（edTuneSel(i, true)）
         try { engine.stopAll(); } catch(eSt) {}
-        try { this.edTuneSel(i, true); } catch(eSel) {}
+        try { this._edBarHide(); } catch(eBh) {}
         this._edFlow.on = true; this._edFlow.tk++; this._edFlow.single = false;
         this._edFlowPlay(i);
     },
     _edFlowCancel(e) {
         clearTimeout(this._edFlowLp);
         this._edFlowLongFired = true; // 本次按下作废（防随后的 up 触发短按）
-        if (e && e.type === 'touchcancel' && this._edFlowTouchT) { clearTimeout(this._edFlowTouchT); this._edFlowTouchT = null; this._edFlowByTouch = false; }
+        // V141(二8): touchcancel 无条件起 500ms 复位定时器——原仅当 _edFlowTouchT 存在时清它并同步复位
+        // _edFlowByTouch（touchend 已把定时器消费为 null 时，touchcancel 后合成的 mouseup 仍会被拦不死）
+        if (e && e.type === 'touchcancel') {
+            if (this._edFlowTouchT) clearTimeout(this._edFlowTouchT);
+            const self = this;
+            this._edFlowTouchT = setTimeout(function() { self._edFlowByTouch = false; self._edFlowTouchT = null; }, 500);
+        }
     },
     // ---- 校对进度（lib_meta 持久层按音频 URL；本地导入音频无 URL 不持久化，仅本会话内存有效）----
     _proofLazyInit() {
         const u = state._loadedAudioUrl || '';
         if (this._proofUrl === u) return;
+        // V141(一3): 覆盖 _proofUrl 前先落盘旧音频挂起进度——800ms 防抖窗内切音频不再丢最后一段校对进度
+        if (this._proofT) { try { this._proofFlushNow(); } catch(eFp0) {} }
         this._proofUrl = u;
-        this._proofDone = null; this._proofIdx = -1; this._proofJumped = false;
+        // V141(一3): 恒初始化为 Set——无音频仅导入字幕/blob: 本地音频也能点「✓ 校对」与改轴打 ✓（仅不落盘 lib_meta）
+        this._proofDone = new Set(); this._proofIdx = -1; this._proofJumped = false;
         if (this._proofT) { clearTimeout(this._proofT); this._proofT = null; }
-        if (!u || u.indexOf('blob:') === 0) return;
-        this._proofDone = new Set();
+        if (!u || u.indexOf('blob:') === 0) { this._proofRefreshAllBadges(); return; }
         try {
             const all = libMetaAll(); const e = all[net.fixUrl(u)];
             if (e && Array.isArray(e.proofDone)) e.proofDone.forEach(x => { if (Number.isFinite(x)) this._proofDone.add(x); });
             if (e && Number.isFinite(e.proofIdx)) this._proofIdx = e.proofIdx;
         } catch(eL) {}
+        this._proofRefreshAllBadges(); // V141(一2): 读出新音频数据后——就地刷已有行徽章 ✓ 与统计（不重建列表）
+    },
+    _proofRefreshAllBadges() { // V141(一2): 就地更新已有 #ed-row-i 的 .idx-badge（ed-proofed 类 + ✓ 文案）与 #proof-count——
+        // restoreProgress/继续上次/本地导入换 _loadedAudioUrl 而列表不重渲染时徽章全丢（renderEditor 早已跑过）；不重建 #editor-list
+        try {
+            for (let i = 0; i < state.segments.length; i++) {
+                const row = document.getElementById('ed-row-' + i);
+                if (!row) continue;
+                const badge = row.querySelector('.idx-badge');
+                if (!badge) continue;
+                const pf = !!(this._proofDone && this._proofDone.has(i));
+                badge.classList.toggle('ed-proofed', pf);
+                badge.innerText = '#' + (i + 1) + (pf ? ' ✓' : '');
+            }
+        } catch(eRb) {}
+        this._proofSyncStats();
     },
     _proofSchedule() { // 800ms 防抖——只写 lib_meta（几字节），绝不触发含音频 Blob 的缓存回写
-        if (!this._proofUrl) return;
+        if (!this._proofUrl || this._proofUrl.indexOf('blob:') === 0) return; // V141(一3): blob: 页面级地址不持久化（空串/blob: 仅会话内；local:// 持久化）
         if (this._proofT) clearTimeout(this._proofT);
         const self = this;
         this._proofT = setTimeout(function() { self._proofT = null; self._proofFlushNow(); }, 800);
     },
     _proofFlushNow() {
-        if (!this._proofUrl) return;
+        if (!this._proofUrl || this._proofUrl.indexOf('blob:') === 0) return; // V141(一3): 同 _proofSchedule——blob: 不写 lib_meta
         if (this._proofT) { clearTimeout(this._proofT); this._proofT = null; }
         try {
             libMetaPatch(this._proofUrl, { proofIdx: Number.isFinite(this._proofIdx) ? this._proofIdx : -1, proofDone: this._proofDone ? Array.from(this._proofDone) : [] });
@@ -6391,6 +6496,7 @@ const app = {
     },
     _proofMark(i) { // 时间轴写入成功=自动 ✓（幂等）
         if (!this._proofDone || !Number.isFinite(i) || i < 0) return;
+        try { this._proofSetIdx(i); } catch(ePx4) {} // V141(一1): 改过时间轴（哪怕早已 ✓）也记为上次校对句
         if (!this._proofDone.has(i)) {
             this._proofDone.add(i);
             this._proofTouchRow(i);
@@ -6418,15 +6524,19 @@ const app = {
     _proofSyncStats() {
         try {
             const el = document.getElementById('proof-count');
-            if (el) el.innerText = (this._proofDone ? this._proofDone.size : 0) + '/' + state.segments.length;
+            if (el) {
+                let _dn = 0;
+                if (this._proofDone) this._proofDone.forEach(function(x) { if (x >= 0 && x < state.segments.length) _dn++; }); // V141(一4): 越界旧下标不计——防 done>total
+                el.innerText = _dn + '/' + state.segments.length;
+            }
         } catch(eS) {}
     },
     edProofToggle() { // 微调条「✓ 校对」手动切换（听了没改的句子手动标；改过的自动已标）
         if (this._edSelIdx == null) return;
-        if (!this._proofDone) return ui.toast('本地导入的音频不持久化校对标记（仅本会话有效）');
+        // V141(一3): _proofDone 恒为 Set 不再拦截——local:// 本地导入实际持久化到 lib_meta；仅未绑定可持久化 URL（空串/blob:）时注明会话有效
         const i = this._edSelIdx;
         if (this._proofDone.has(i)) { this._proofDone.delete(i); ui.toast('已取消本句「已校对」'); }
-        else { this._proofDone.add(i); ui.toast('✓ 已标记本句校对完成'); }
+        else { this._proofDone.add(i); ui.toast('✓ 已标记本句校对完成' + ((!this._proofUrl || this._proofUrl.indexOf('blob:') === 0) ? '（未绑定可持久化音频，仅本会话有效）' : '')); }
         this._proofTouchRow(i);
         this._proofFlushNow();
         this._edTuneRefresh();
@@ -6446,7 +6556,7 @@ const app = {
     _proofRemap(oldSegs, newSegs, url) { // 换字幕/新时间轴——校对标记按旧 start ±1.5s 就近重映射（同 ⭐ 口径）
         try {
             const u = String(url || state._loadedAudioUrl || '');
-            if (!u || u.indexOf('blob:') === 0 || !Array.isArray(newSegs) || !newSegs.length) return;
+            if (!Array.isArray(newSegs) || !newSegs.length) return;
             const remap = function(oi) {
                 const os = oldSegs && oldSegs[oi];
                 if (!os || !isFinite(os.start)) return -1;
@@ -6455,30 +6565,33 @@ const app = {
                 return bd <= 1.5 ? best : -1;
             };
             if (this._proofUrl === u) {
-                // 内存态已加载——重映射内存并防抖落盘
+                // 内存态已加载——重映射内存并防抖落盘（含无音频 URL 的纯字幕导入场景，V141(一3)；仅跳过空串/blob: 的落盘）
                 if (this._proofDone && this._proofDone.size) {
                     const nd = []; this._proofDone.forEach(function(oi) { const ni = remap(oi); if (ni >= 0) nd.push(ni); });
                     this._proofDone = new Set(nd);
                 }
-                const pi = remap(this._proofIdx);
-                this._proofIdx = pi >= 0 ? pi : 0;
-                this._proofSchedule();
+                // V141(一3): 原为 -1（从未校对）保持 -1——不再重置 0 触发假定位
+                if (this._proofIdx >= 0) { const pi = remap(this._proofIdx); this._proofIdx = pi >= 0 ? pi : 0; }
+                if (u && u.indexOf('blob:') !== 0) this._proofSchedule();
             } else {
                 // 内存态未加载——直接重映射 lib_meta 存储层
+                if (!u || u.indexOf('blob:') === 0) return;
                 const all = libMetaAll(); const e0 = all[net.fixUrl(u)];
                 if (e0 && ((Array.isArray(e0.proofDone) && e0.proofDone.length) || Number.isFinite(e0.proofIdx))) {
                     if (Array.isArray(e0.proofDone) && e0.proofDone.length) {
                         const nd = []; e0.proofDone.forEach(function(oi) { const ni = remap(oi); if (ni >= 0) nd.push(ni); });
                         e0.proofDone = nd;
                     }
-                    if (Number.isFinite(e0.proofIdx)) { const p2 = remap(e0.proofIdx); e0.proofIdx = p2 >= 0 ? p2 : 0; }
+                    // V141(一3): 同内存态——原 proofIdx < 0（从未校对）保持，不再重置 0 触发假定位
+                    if (Number.isFinite(e0.proofIdx) && e0.proofIdx >= 0) { const p2 = remap(e0.proofIdx); e0.proofIdx = p2 >= 0 ? p2 : 0; }
                     all[net.fixUrl(u)] = e0;
                     safeSetItem('shadow_v94_lib_meta', JSON.stringify(all));
                 }
             }
         } catch(eR) {}
     },
-    edProofDone() { // 「✅ 完成校对」——flush 进度+滚回编辑页顶部导出区并闪烁高亮
+    edProofDone() { // 「✅ 校对完成」——flush 进度+滚回编辑页顶部导出区并闪烁高亮（V141(三9): 钮挪列表底部，点击先停连播）
+        try { if (this._edFlow.on) this._edFlowStop(true, false); } catch(eFs2) {} // 连播在播先真停（流态/停顿定时器一并清）
         this._proofFlushNow();
         const done = (this._proofDone ? this._proofDone.size : 0), total = state.segments.length;
         const box = document.getElementById('ed-export-box');
@@ -6498,41 +6611,54 @@ const app = {
         const ovlPrev = !!(prev && isFinite(prev.end) && cur.start < prev.end);
         const ovlNext = !!(next && isFinite(next.start) && cur.end > next.start);
         if (!ovlPrev && !ovlNext) return ui.toast('本句与相邻句没有重叠');
-        this._edPush('对齐第 ' + (i + 1) + ' 句边界', i); // 快照在改动之前（↩ 可撤销）
         const r2 = v => Math.round(v * 100) / 100;
-        let acted = [], touchedCur = false;
+        // V141(四11): 先收集两侧可执行修改（各自守 0.3s 句长），确认至少一侧可改才 _edPush 落盘——
+        // 原实现先快照后逐侧改、一侧过短 return 时留下「已改另一侧未保存」的半成品 + 空撤销快照
+        const acts = [];
         if (ovlPrev) {
             const ns = r2(prev.end + 0.01);
-            if (cur.end - ns >= 0.3) { cur.start = ns; try { delete cur._os; } catch(eB1) {} acted.push('句首贴齐上一句句尾'); touchedCur = true; }
+            if (cur.end - ns >= 0.3) acts.push('curStart:' + ns);
             else {
                 const pe = r2(cur.start - 0.01);
-                if (pe - prev.start >= 0.3) { prev.end = pe; try { delete prev._oe; } catch(eB2) {} acted.push('上一句句尾回收'); }
-                else { ui.toast('上一句与本句过短，无法自动对齐'); return; }
+                if (pe - prev.start >= 0.3) acts.push('prevEnd:' + pe);
+                else acts.push('noPrev'); // 上一句与本句过短
             }
         }
         if (ovlNext) {
             const ne = r2(next.start - 0.01);
-            if (ne - cur.start >= 0.3) { cur.end = ne; try { delete cur._oe; } catch(eB3) {} acted.push('句尾贴齐下一句句首'); touchedCur = true; }
+            if (ne - cur.start >= 0.3) acts.push('curEnd:' + ne);
             else {
                 const ns2 = r2(cur.end + 0.01);
-                if (next.end - ns2 >= 0.3) { next.start = ns2; try { delete next._os; } catch(eB4) {} acted.push('下一句句首后移'); }
-                else { ui.toast('本句与下一句过短，无法自动对齐'); return; }
+                if (next.end - ns2 >= 0.3) acts.push('nextStart:' + ns2);
+                else acts.push('noNext'); // 本句与下一句过短
             }
         }
+        if (!acts.some(a => a !== 'noPrev' && a !== 'noNext')) return ui.toast('两侧句长都不足 0.3s，无法自动对齐——请用滚轮手动微调');
+        this._edPush('对齐第 ' + (i + 1) + ' 句边界', i); // 快照在改动之前（↩ 可撤销；仅在确定可改后才推）
+        let acted = [], touchedCur = false;
+        acts.forEach(a => {
+            if (a === 'noPrev' || a === 'noNext') return;
+            const tp = a.split(':'), ty = tp[0], tv = parseFloat(tp[1]);
+            if (ty === 'curStart') { cur.start = tv; try { delete cur._os; } catch(eB1) {} acted.push('句首贴齐上一句句尾'); touchedCur = true; }
+            else if (ty === 'prevEnd') { prev.end = tv; try { delete prev._oe; } catch(eB2) {} acted.push('上一句句尾回收'); }
+            else if (ty === 'curEnd') { cur.end = tv; try { delete cur._oe; } catch(eB3) {} acted.push('句尾贴齐下一句句首'); touchedCur = true; }
+            else if (ty === 'nextStart') { next.start = tv; try { delete next._os; } catch(eB4) {} acted.push('下一句句首后移'); }
+        });
         try { this._dropShiftSnap(); } catch(eSn) {} // 手动改过时间——平移快照作废（updateSeg 同款）
         try { engine._lockPauseCtx = null; engine._pausedFrom = null; } catch(eLc) {} // V121(中危5) 同款：时间轴变——旧锁屏断点作废
         try {
             const si = document.getElementById('start-input-' + i), ei = document.getElementById('end-input-' + i);
-            if (si) si.value = cur.start.toFixed(2);
-            if (ei) ei.value = cur.end.toFixed(2);
+            if (si) si.value = (isFinite(cur.start) ? cur.start : 0).toFixed(2);
+            if (ei) ei.value = (isFinite(cur.end) ? cur.end : 0).toFixed(2);
             if (prev && acted.indexOf('上一句句尾回收') >= 0) { const peI = document.getElementById('end-input-' + (i - 1)); if (peI) peI.value = prev.end.toFixed(2); }
             if (next && acted.indexOf('下一句句首后移') >= 0) { const nsI = document.getElementById('start-input-' + (i + 1)); if (nsI) nsI.value = next.start.toFixed(2); }
         } catch(eI) {}
         if (touchedCur) { try { this._proofMark(i); } catch(ePf) {} }
         this.save();
         this._scheduleCacheSync(15000);
+        try { this._edSyncOvlAround(i); } catch(eOvB) {} // V141(四10): 上下三行重叠标记同步（对齐后解除即熄灭）
         this._edTuneRefresh();
-        ui.toast('↔ ' + acted.join('；'));
+        ui.toast('↔ ' + acted.join('；') + (acts.indexOf('noPrev') >= 0 ? '（上一句侧句长不足 0.3s 未动）' : '') + (acts.indexOf('noNext') >= 0 ? '（下一句侧句长不足 0.3s 未动）' : ''));
     },
     // ============ V94: 三态循环显隐按钮（手动→永显→永隐，合并原两按钮）；V101(用户2) 重定义 ============
     cyclePermMode() {
@@ -7036,6 +7162,10 @@ const app = {
                 document.getElementById('url-srt-3').value = _dispUC((cached.srts && cached.srts[2] && cached.srts[2].url) || '') || _dispUC(s3 || '');
                 this.saveInput();
                 localStorage.setItem(CONST.SESSION, mp3);
+                // V141(一3): _loadedAudioUrl/_loadedAudioName 提前到 SESSION 同一同步块（V128 审10 同款口径）——
+                // 原在下方 _fetchSubsIfMissing 之后才提交，窗口期内 _applyNewSegments→_proofRemap 读到空串/上一集 URL
+                state._loadedAudioUrl = mp3; // V81: 缓存命中加载成功，记录用于统计
+                state._loadedAudioName = ''; // V83.1: 清空本地文件名，防锁屏标题残留
                 this.addHistory(mp3);
                 previewMode.clearForNewAudio(mp3);
                 // V81: 重新加载该音频已有的预习重点句（防角标假失踪）
@@ -7053,8 +7183,7 @@ const app = {
                     _autoSegsC = await this._ensureCacheSegments(cached, _seq);
                     if (state._audioLoadSeq !== _seq) return; // 兜底断句期间被新加载取代——本任务作废
                 }
-                state._loadedAudioUrl = mp3; // V81: 缓存命中加载成功，记录用于统计
-                _committed = true; // V137(用户Bug2): 提交点——缓存命中分支已全部落位，收尾异常不再误报失败回滚
+                _committed = true; // V137(用户Bug2): 提交点——缓存命中分支已全部落位，收尾异常不再误报失败回滚（_loadedAudioUrl 已提前到 SESSION 同步块提交）
                 try { engine._fullResetForNewAudio(); } catch(eFp) {} // V115(一): 换音频——磨耳朵断点内存清零后按新音频 lib_meta 恢复（跨会话续播）
                 // V79: 重置会话统计（新音频开始，重新计次播放）
                 _sessionCounted = false; _sessionSec = 0;
@@ -8247,7 +8376,6 @@ const app = {
         // V96(外审2): 进练习页统一隐藏「▶ 继续上次」橙条——原来只在 restoreProgress 里隐藏，
         // 走缓存分支（cacheUI.load → switchView('practice')）进练习页后橙条会一直挂在顶部占高度、还能再点
         if (v === 'practice') { const rb = document.getElementById('restore-bar'); if (rb) rb.style.display = 'none'; }
-        if (v === 'editor') { try { app._syncEdJumpCur(); } catch(eJ) {} try { app._proofLocate(); } catch(ePl) {} } // V109(外审4): 切进编辑页刷新「📍 第 N 句」标签；V140: 定位上次校对句（每音频一次）
         document.getElementById('editor-view').style.display = v==='editor' ? 'block' : 'none';
         const pv = document.getElementById('practice-view');
         pv.style.display = v==='practice' ? 'flex' : 'none';
@@ -8255,6 +8383,9 @@ const app = {
         const pvw = document.getElementById('preview-view');
         pvw.style.display = 'none';
         pvw.classList.remove('active');
+        // V141(一1): 刷新「📍 第 N 句」+ 定位上次校对句移到 display 赋值【之后】——原写在前，#editor-view 仍
+        // 'none' 时 row.scrollIntoView({block:'center'}) 对隐藏容器完全失效且白白消耗 _proofJumped（每音频一次的定位权被烧掉）
+        if (v === 'editor') { try { app._syncEdJumpCur(); } catch(eJ) {} try { app._proofLocate(); } catch(ePl) {} } // V109(外审4): 切进编辑页刷新「📍 第 N 句」标签；V140: 定位上次校对句
         // V114(复查1): _edSyncUndoBtns 挪到 display 赋值之后且不再限 if(v==='editor')——
         // 原来只在切进编辑页分支里、且先于 display 判定执行：①切去练习页时不刷新，右下角悬浮「↩ 撤销」
         // 胶囊一直浮在练习页上压住「下一句 →」；②切回编辑页时 editor-view 仍是 'none' 被误判不在编辑页，
@@ -8312,7 +8443,8 @@ const app = {
         if (state.autoSyncNextStart) { btn.innerText = '已开启'; btn.style.background = 'var(--green)'; }
         else { btn.innerText = '已关闭'; btn.style.background = '#9AA0A6'; }
     },
-    updateSeg(i,k,v) {
+    updateSeg(i,k,v,opts) {
+        try { this._proofSetIdx(i); } catch(ePx5) {} // V141(一1): 选中/改轴口径——动了哪句（文本或时间）就记哪句为上次校对句（哪怕未真正写入）
         if(k.startsWith('text')) {
             // V113(需求6): 文本真正变化才推撤销快照（textarea onchange 正常只在实际变化时触发，双保险）
             if (String(state.segments[i][k] == null ? '' : state.segments[i][k]) === String(v)) return;
@@ -8379,7 +8511,7 @@ const app = {
                     return;
                 }
             }
-            if (n !== state.segments[i][k]) this._edPush('修改第 ' + (i + 1) + ' 句时间', i); // V113(需求6): 时间真正变化才推快照（同值四舍五入后重复触发不推）
+            if (n !== state.segments[i][k] && !(opts && opts.noPush)) this._edPush('修改第 ' + (i + 1) + ' 句时间', i); // V113(需求6): 时间真正变化才推快照（同值四舍五入后重复触发不推）；V141(四11): noPush——滚轮 2.5s 合并窗口已由 edTuneSigned 自管快照，跳过防双份
             state.segments[i][k]=n;
             try { this._proofMark(i); } catch(ePf) {} // V140: 时间轴写入成功=自动打「已校对 ✓」（校验拦截的早退分支不会到这；手动可在微调条切换）
             try { this._dropShiftSnap(); } catch(eSn) {} // V101(外审二4): 手动改过时间——平移快照作废，归零退化为反向平移（不静默覆盖本次修改）
@@ -8407,10 +8539,12 @@ const app = {
             try { if (k === 'start' || k === 'end') this._warnOverlap(i); } catch(eOv) {}
             try { engine._lockPauseCtx = null; engine._pausedFrom = null; } catch(eLc) {} // V121(中危5): 手动改时间轴——旧锁屏断点的句内秒数作废
             try { if (this._edSelIdx === i) this._edTuneRefresh(); } catch(eTr) {} // V121(低2): 该句展开着微调条时，行内时间输入框直改——条上句长与 4 个偏移滚轮同步刷新（原只有滚轮→输入框单向同步）
+            try { this._edSyncOvlAround(i); } catch(eOvC) {} // V141(四10): 手输/步进改时间——k-1/k/k+1 三行重叠标记联动（解除旧行琥珀底立即熄灭）
         }
         this.save();
     },
     delSeg(i) {
+        try { if (this._edFlow.on) this._edFlowStop(true, false); } catch(eFs4) {} // V141(二8): 结构操作真停流——删掉的句不再出声（renderEditor 的停流 skipStop 不断音频，这里先停）
         this._edPush('删除第 ' + (i + 1) + ' 句', i); // V113(需求6): 误删可撤销
         try { engine._lockPauseCtx = null; engine._pausedFrom = null; } catch(eLc) {} // V121(中危5): 删句改变句子下标——旧锁屏断点作废
         state.segments.splice(i,1);
@@ -8430,6 +8564,17 @@ const app = {
             .map(idx => idx === i ? -1 : (idx > i ? idx - 1 : idx))
             .filter(idx => idx >= 0 && idx <= maxValid)
             .sort((a, b) => a - b);
+        // V141(一4): 校对状态同步——删句后下标整体 -1（同 starredIndices 口径）；_proofIdx 指向被删句收起为 -1
+        try {
+            if (this._proofDone) {
+                const _npd = [];
+                this._proofDone.forEach(function(x) { const nx = (x === i) ? -1 : (x > i ? x - 1 : x); if (nx >= 0 && nx <= maxValid) _npd.push(nx); });
+                this._proofDone = new Set(_npd);
+            }
+            if (this._proofIdx === i) this._proofIdx = -1;
+            else if (this._proofIdx > i) this._proofIdx--;
+            this._proofSchedule();
+        } catch(ePf10) {}
         // 持久化 + 刷新界面 badge，避免刷新页面后读回旧的错位索引
         previewMode.saveToStorage();
         previewMode.updateBadge();
@@ -8443,6 +8588,7 @@ const app = {
     splitSeg(i) {
         const t = document.getElementById('main-audio').currentTime;
         if (t>state.segments[i].start && t<state.segments[i].end) {
+            try { if (this._edFlow.on) this._edFlowStop(true, false); } catch(eFs5) {} // V141(二8): 结构操作真停流
             this._edPush('拆分第 ' + (i + 1) + ' 句', i); // V113(需求6): 误拆可撤销
             try { engine._lockPauseCtx = null; engine._pausedFrom = null; } catch(eLc) {} // V121(中危5): 拆句改变句子下标——旧锁屏断点作废
             const old = state.segments[i], ns={start:t,end:old.end,text:""};
@@ -8462,6 +8608,15 @@ const app = {
             previewMode.doneIndices = previewMode.doneIndices
                 .map(idx => idx > i ? idx + 1 : idx)
                 .sort((a, b) => a - b);
+            // V141(一4): 校对状态同步——第 i 句保留（时间变短仍算已校）、其后 +1（新拆出句未标记）
+            try {
+                if (this._proofDone) {
+                    const _npd = []; this._proofDone.forEach(function(x) { _npd.push(x > i ? x + 1 : x); });
+                    this._proofDone = new Set(_npd);
+                }
+                if (this._proofIdx > i) this._proofIdx++;
+                this._proofSchedule();
+            } catch(ePf11) {}
             previewMode.saveToStorage();
             previewMode.updateBadge();
             // V94: 拆分点在选中句之前→选中索引 +1（原句变短仍是那句，保持不动）
@@ -8503,6 +8658,7 @@ const app = {
     },
     mergeSeg(i) {
         if (i < state.segments.length-1) {
+            try { if (this._edFlow.on) this._edFlowStop(true, false); } catch(eFs6) {} // V141(二8): 结构操作真停流
             this._edPush('合并第 ' + (i + 1) + '-' + (i + 2) + ' 句', i); // V113(需求6): 误合并可撤销
             try { engine._lockPauseCtx = null; engine._pausedFrom = null; } catch(eLc) {} // V121(中危5): 并句改变句子下标——旧锁屏断点作废
             state.segments[i].end = state.segments[i+1].end;
@@ -8544,6 +8700,17 @@ const app = {
                 });
             previewMode.doneIndices = [...new Set(previewMode.doneIndices)]
                 .sort((a, b) => a - b);
+            // V141(一4): 校对状态同步——被并的 i+1 挪到 i、大于 i+1 的减 1、去重（同 starredIndices 口径）
+            try {
+                if (this._proofDone) {
+                    const _npd = [];
+                    this._proofDone.forEach(function(x) { const nx = (x === i + 1) ? i : (x > i + 1 ? x - 1 : x); if (nx >= 0) _npd.push(nx); });
+                    this._proofDone = new Set(_npd);
+                }
+                if (this._proofIdx === i + 1) this._proofIdx = i;
+                else if (this._proofIdx > i + 1) this._proofIdx--;
+                this._proofSchedule();
+            } catch(ePf12) {}
             // 持久化 + 刷新界面 badge
             previewMode.saveToStorage();
             previewMode.updateBadge();
@@ -8577,6 +8744,8 @@ const app = {
                 previewedCount: previewMode.previewedCount,
                 previewDone: previewMode.previewDone,
                 edSelIdx: this._edSelIdx,
+                proofDone: this._proofDone ? Array.from(this._proofDone) : [], // V141(一4): 校对 ✓ 集合随快照——结构操作/撤销同步（V140 前的旧快照无此字段按空兜底）
+                proofIdx: Number.isFinite(this._proofIdx) ? this._proofIdx : -1, // V141(一4)
                 loopInit: state._loopInitialized,
                 label: String(label || '字幕编辑'),
                 focusIdx: (typeof focusIdx === 'number' && isFinite(focusIdx)) ? focusIdx : state.currIndex
@@ -8611,6 +8780,7 @@ const app = {
     edUndo() {
         const hist = this._edHist;
         if (!Array.isArray(hist) || !hist.length) return ui.toast('没有可撤销的操作');
+        try { if (this._edFlow.on) this._edFlowStop(true, false); } catch(eFs9) {} // V141(二8): 撤销=结构变化——被撤掉的状态不再出声，先真停流
         const snap = hist.pop();
         state.segments = snap.segs;
         state.currIndex = snap.currIndex;
@@ -8620,10 +8790,15 @@ const app = {
         previewMode.previewedCount = snap.previewedCount;
         previewMode.previewDone = snap.previewDone;
         this._edSelIdx = snap.edSelIdx;
+        // V141(一4): 恢复校对状态（旧快照无这两个字段——空数组/-1 兜底）并防抖落盘
+        try { this._proofDone = new Set(Array.isArray(snap.proofDone) ? snap.proofDone.filter(function(x) { return Number.isFinite(x); }) : []); } catch(ePd) { this._proofDone = new Set(); }
+        this._proofIdx = Number.isFinite(snap.proofIdx) ? snap.proofIdx : -1;
+        try { this._proofSchedule(); } catch(ePs4) {}
         state._loopInitialized = snap.loopInit;
         // V130(低3): 撤销后复位滚轮合并窗口——否则 2.5s 内同句再拨预习滚轮会跳过 _edPush，下一次撤销
         // 直接跨过本次撤销所恢复的状态回退到更早快照（丢一步）
         try { previewMode._tunePushIdx = null; previewMode._tunePushAt = 0; } catch(eTw) {}
+        this._edTuneMergeIdx = null; this._edTuneMergeAt = 0; // V141(四11): 编辑页滚轮合并窗口同款复位
         try { this._dropShiftSnap(); } catch(eSn) {} // V113(需求6): 平移快照的结构/句数已对不上——作废（撤销后「归零」退化为反向平移，不静默错移）
         try { previewMode.saveToStorage(); } catch(eP) {}
         try { previewMode.updateBadge(); } catch(eP2) {}
@@ -8639,6 +8814,7 @@ const app = {
         ui.toast('↩ 已撤销：' + snap.label + (hist.length ? '（还可撤销 ' + hist.length + ' 步）' : ''));
     },
     addNewRow() {
+        try { if (this._edFlow.on) this._edFlowStop(true, false); } catch(eFs7) {} // V141(二8): 结构操作真停流
         this._edPush('添加空行', state.segments.length); // V113(需求6)
         const last = state.segments[state.segments.length-1]||{end:0};
         const n={start:last.end,end:last.end+2,text:""};
@@ -8661,8 +8837,11 @@ const app = {
                     return;
                 }
                 this._edPush('重新断句', 0); // V113(需求6): 重新断句可撤销（快照含全部重点句/进度）
+                try { if (this._edFlow.on) this._edFlowStop(true, false); } catch(eFs8) {} // V141(二8): 结构操作真停流
                 try { engine._lockPauseCtx = null; engine._pausedFrom = null; } catch(eLc) {} // V121(中危5): 时间轴整体替换——旧锁屏断点作废
                 state.segments = segs;
+                // V141(一4): 重建断句——时间轴全变，校对标记/位置作废清空（与重点句同口径）
+                try { this._proofDone = new Set(); this._proofIdx = -1; this._proofSchedule(); } catch(ePf13) {}
                 // 重新断句后 segments 完全替换，currIndex 和 starredIndices 都失效
                 state.currIndex = 0;
                 // 重点句基于旧时间轴标记，重新断句后时间轴全变，标记无意义，清空并提示
@@ -8813,6 +8992,9 @@ const app = {
                 // V81: 音频就绪后同步统计归属（_loadedAudioUrl）并重置会话计数
                 state._loadedAudioUrl = mp3;
                 state._loadedAudioName = ''; // V83.1: 清空本地文件名，防锁屏标题残留
+                // V141(一2): 本入口的 renderEditor 跑在 _loadedAudioUrl 赋值【前】——徽章没带上新音频 ✓；重读校对状态并就地补已有行徽章与统计
+                try { this._proofLazyInit(); } catch(ePf6) {}
+                try { this._proofRefreshAllBadges(); } catch(ePb3) {}
                 try { engine._fullResetForNewAudio(); } catch(eFp) {} // V115(一): 音频就绪——磨耳朵断点按该音频 lib_meta 恢复（跨会话续播）
                 _sessionCounted = false; _sessionSec = 0;
                 try { this._resetShiftForNewAudio(); } catch(eSh) {} // V100(外审4): 恢复进度切音频——平移会话状态重置
@@ -9126,9 +9308,9 @@ const app = {
     },
     exportProject() {
         const inputs = safeParse(localStorage.getItem(CONST.INPUTS), {});
-        const data = { version: 140, segments: state.segments, idx: state.currIndex, inputs: inputs }; // V139: 138→139（外部复查十二：_refreshSubsToCache 写库后同步上次会话的 STORAGE/内存工程/cacheUI.load 重试换用 pRetry 元数据/PREVIEW 旧键清理/loadFromUrl finally 代数守卫/三入口收起微调条/cacheUI.render 异常文本转义）
+        const data = { version: 141, segments: state.segments, idx: state.currIndex, inputs: inputs }; // V139: 138→139（外部复查十二：_refreshSubsToCache 写库后同步上次会话的 STORAGE/内存工程/cacheUI.load 重试换用 pRetry 元数据/PREVIEW 旧键清理/loadFromUrl finally 代数守卫/三入口收起微调条/cacheUI.render 异常文本转义）
         const b = new Blob([JSON.stringify(data, null, 2)]);
-        const a = document.createElement('a'); const _url = URL.createObjectURL(b); a.href=_url; a.download='shadow_v140.json'; // V139: 下载名随版本
+        const a = document.createElement('a'); const _url = URL.createObjectURL(b); a.href=_url; a.download='shadow_v141.json'; // V141: 下载名随版本
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => { try { URL.revokeObjectURL(_url); } catch(e) {} }, 1000); // 回收 objectURL 防内存泄漏
     },
@@ -9167,7 +9349,7 @@ const app = {
                 'shadow_v133_auto_resume', 'shadow_v133_full_next', 'shadow_v133_call_resume', // V133(用户Bug1/2): 启动自动恢复/磨耳朵自动下一集/打断自动续播（均默认开）
                 'shadow_v140_ed_autolisten' // V140: 编辑页滚轮改完自动试听开关（默认开，'0'=关）
             ];
-            var data = { type: 'shadow_full_backup', version: 140, exportedAt: new Date().toISOString(), items: {} }; // V140: 139→140（新增键 shadow_v140_ed_autolisten——校对模式「滚轮改完自动试听」开关）
+            var data = { type: 'shadow_full_backup', version: 141, exportedAt: new Date().toISOString(), items: {} }; // V140: 139→140（新增键 shadow_v140_ed_autolisten——校对模式「滚轮改完自动试听」开关）
             keys.forEach(function(k) {
                 try {
                     var v = localStorage.getItem(k);
@@ -9509,6 +9691,8 @@ const app = {
             state.audioBuffer = null;
             state._loadedAudioUrl = '';
             state._loadedAudioName = '';
+            // V141(一3): 显式清空内存校对状态——防前后两次都无音频 URL 时 _proofUrl===''（'') 早退残留旧工程的 ✓/定位标记
+            try { this._proofDone = new Set(); this._proofIdx = -1; this._proofJumped = false; this._proofUrl = ''; } catch(ePf7) {}
             try { engine._fullResetForNewAudio(); } catch(eFp) {} // V115(一): 换工程隔离旧音频——磨耳朵断点内存态一并清（无 key 仅清内存）
             state._audioLoadSeq++; // 使在途解码全部失效（防旧音频的解码结果写入新工程状态）
             if (state._audioObjectUrl) { try { URL.revokeObjectURL(state._audioObjectUrl); } catch(eUrl) {} state._audioObjectUrl = null; }
@@ -12582,7 +12766,7 @@ const vocabBook = {
     exportJSON() {
         const list = this.list();
         if (!list.length) return ui.toast('生词本是空的，没有可导出');
-        const data = { type: 'shadow_vocab_backup', version: 140, exportedAt: new Date().toISOString(), vocab: list }; // V140: 139→140（随主版本）
+        const data = { type: 'shadow_vocab_backup', version: 141, exportedAt: new Date().toISOString(), vocab: list }; // V140: 139→140（随主版本）
         try {
             this._download([JSON.stringify(data, null, 2)], 'application/json;charset=utf-8',
                 this._exportBaseName() + '.json', '✅ 已导出生词本 JSON（' + list.length + ' 词，另一台设备「📥 导入/更新」可导入）'); // V132(审·低2b): V112 按钮已改名「📥 导入/更新」，文案同步
@@ -15560,6 +15744,9 @@ document.getElementById('audio-file').addEventListener('change', e => {
         // （每次导入同文件名+同大小视为同一音频，避免 blob URL 每次变化导致统计无法归并）
         state._loadedAudioUrl = 'local://' + f.name + '_' + f.size;
         state._loadedAudioName = f.name;
+        // V141(一2): 本地导入换 _loadedAudioUrl（列表不为此重渲染）——重读 lib_meta 校对状态（local:// 实际持久化）并就地补已有行 ✓ 徽章与统计
+        try { app._proofLazyInit(); } catch(ePf8) {}
+        try { app._proofRefreshAllBadges(); } catch(ePb4) {}
         try { engine._fullResetForNewAudio(); } catch(eFp) {} // V115(一): 本地导入换音频——断点按 local:// key 从 lib_meta 恢复（同名同大小文件视为同一音频）
         // 重置会话统计计数（与 loadFromUrl/restoreProgress 保持一致）
         _sessionCounted = false; _sessionSec = 0;
@@ -15604,6 +15791,7 @@ document.getElementById('ai-threshold').addEventListener('input', function() { c
 document.addEventListener('visibilitychange', () => {
     const _audioEl = document.getElementById('main-audio');
     if (document.visibilityState === 'hidden') {
+        try { if (app._proofT) app._proofFlushNow(); } catch(ePf9) {} // V141(一3): 切后台——挂起的校对进度即刻落盘（800ms 防抖窗内切后台不再丢最后一段）
         if (app._cacheSyncTimer) {
             clearTimeout(app._cacheSyncTimer);
             app._cacheSyncTimer = null;
