@@ -1,4 +1,20 @@
-// Shadow Reading Pro V140 Service Worker
+// Shadow Reading Pro V141 Service Worker
+// V141: No SW logic change - cache-name-only bump to force refresh (all V141 fixes live in index.html:
+//       proofing closed-loop fixes per user field feedback - switchView('editor') now locates the last
+//       proofed sentence AFTER the editor view is displayed (scrollIntoView on a hidden container
+//       silently failed and burned the once-per-audio locate); _proofRefreshAllBadges refreshes row
+//       badges and the proof counter in place after restoreProgress / cache load / local import swap
+//       _loadedAudioUrl; proof state is flushed before switching audios and on visibilitychange(hidden);
+//       _proofRemap keeps proofIdx=-1 as -1 (no false locate) and still remaps in-memory sets when no
+//       audio URL is bound; loadFromUrl cache-hit commits _loadedAudioUrl in the SESSION sync block;
+//       delSeg/splitSeg/mergeSeg/applyReAnalyze/undo snapshots sync proofDone/proofIdx; the continuous
+//       play flow gains a ~800ms inter-sentence pause, centers the current row, starts with the tune
+//       bar collapsed, and the stop-and-stay decision moved from touchstart to touchend so the 0.4s
+//       long-press replay actually works; the undo fab moved to bottom-left; "finish proofing" button
+//       moved from the top stats row to the bottom of the editor list; per-row overlap badges
+//       (start/end amber inputs + inline warn tag) sweep the whole list and refresh k-1/k/k+1 after
+//       any time change; edAlignBoundary is atomic (no half-applied changes or empty undo snapshots);
+//       the signed wheels merge undo steps within 2.5s per sentence. No new localStorage keys.)
 // V140: No SW logic change - cache-name-only bump to force refresh (all V140 fixes live in index.html:
 //       the proofing closed-loop - per-row right-edge play button driving a continuous-play flow
 //       (tap=play this sentence then auto-advance strictly by each sentence's CURRENT start/end,
@@ -324,7 +340,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v140_offline_v63'; // V140: cache-name-only bump to force refresh (all V140 fixes live in index.html, see header)
+var CACHE_NAME = 'shadow_v141_offline_v64'; // V141: cache-name-only bump to force refresh (all V141 fixes live in index.html, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
