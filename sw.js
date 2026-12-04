@@ -1,4 +1,24 @@
-// Shadow Reading Pro V141 Service Worker
+// Shadow Reading Pro V142 Service Worker
+// V142: No SW logic change - cache-name-only bump to force refresh (all V142 fixes live in index.html:
+//       7 fixes from the external V141 audit (all verified in code): _proofDone is now always a Set
+//       (fresh app with no audio, pure subtitle editing: _proofLazyInit's ''==='' early return kept
+//       it null and edProofToggle crashed with TypeError, timeline writes never auto-checked); the
+//       signed-wheel _os/_oe baselines are persisted to STORAGE right after being re-added (updateSeg
+//       deletes them before its internal save, so reload lost the wheel offsets and disabled reset);
+//       edAlignBoundary now chain-validates with simulated boundaries simS/simE (both-side overlaps
+//       could shrink a sentence to 0.08s or even invert start>end); _edTuneRefresh's V140 coarse
+//       both-inputs amber block removed (it overrode the per-side _edSyncOvlRow highlight);
+//       loadProject flushes pending proof progress before clearing _proofUrl; updateSeg gains a
+//       noWarn option (wheel path no longer fires the duplicate overlap toast); edProofDone counts
+//       with the same bounds-filtered rule as the top stats; single-listen long-press no longer
+//       upgrades into a flow. Plus 4 root causes of the user-reported "stop, play, stop again
+//       before the wheel shows up" all fixed: long-press threshold 400->550ms with an immediate
+//       explanatory toast; the ~800ms inter-sentence gap never arms the long-press timer (press
+//       stop during the gap = stop + stay + tune bar, any hold duration); tapping the row's
+//       right-edge key while its own auto-listen is playing = stop listening and KEEP the tune bar
+//       open (was treated as "start flow": bar collapsed + sentence replayed); edTuneSel's
+//       keepOpen branch now re-attaches and re-shows the bar via _edTuneRefresh instead of only
+//       scrolling. No new localStorage keys.)
 // V141: No SW logic change - cache-name-only bump to force refresh (all V141 fixes live in index.html:
 //       proofing closed-loop fixes per user field feedback - switchView('editor') now locates the last
 //       proofed sentence AFTER the editor view is displayed (scrollIntoView on a hidden container
@@ -340,7 +360,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v141_offline_v64'; // V141: cache-name-only bump to force refresh (all V141 fixes live in index.html, see header)
+var CACHE_NAME = 'shadow_v142_offline_v65'; // V142: cache-name-only bump to force refresh (all V142 fixes live in index.html, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
