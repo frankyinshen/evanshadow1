@@ -1,4 +1,13 @@
-// Shadow Reading Pro V144 Service Worker
+// Shadow Reading Pro V145 Service Worker
+// V145: Syntax fix + cache-name-only bump. The V142 note block below had one line missing its leading "//"
+//       (" (all V142 fixes live in index.html:") - a hard SyntaxError that made the whole file unparseable, so
+//       the V144 SW never installed (register() failed, silently caught) and offline users stayed on the old
+//       cache. That line is now a comment. No other SW logic change; all V145 fixes live in index.html (the
+//       subtitle-source closed loop: fetched URLs written back to the input boxes, input ownership decided by
+//       #url-audio instead of SESSION, cleared subtitle slots honored, local-vs-cached choice no longer
+//       overridden by the refetch, a pending-local-import prompt, the Safari blob repack helper reused by all
+//       cache writers, share-stat date-range swap, sleep timer stops the vocab listen loop, editor reset/wheel
+//       sync the focused input before refresh, proofIdx null guard, restoreProgress INDEX NaN guard).
 // V144: No SW logic change - cache-name-only bump to force refresh (all V144 fixes live in index.html:
 //       cacheUI.load now flushes the pending 1.5s/15s debounced cache write before switching audio and asks
 //       local-vs-cached when local segments differ; a changed subtitle URL in the input boxes now force-refetches
@@ -10,7 +19,7 @@
 //       left at V142 by the V143 bump - now synced. Plus the V143 note that was never written here: V143 was
 //       also a cache-name-only bump; its four fixes (focused-input commit on hot-button touch, red flash on
 //       validation rejection, auto-sync-next notice, wheel range widened to +/-5.0s) all live in index.html.
- (all V142 fixes live in index.html:
+// (all V142 fixes live in index.html:
 //       7 fixes from the external V141 audit (all verified in code): _proofDone is now always a Set
 //       (fresh app with no audio, pure subtitle editing: _proofLazyInit's ''==='' early return kept
 //       it null and edProofToggle crashed with TypeError, timeline writes never auto-checked); the
@@ -371,7 +380,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v144_offline_v67'; // V144: cache-name-only bump to force refresh (all V144 fixes live in index.html, see header)
+var CACHE_NAME = 'shadow_v145_offline_v68'; // V145: cache-name-only bump to force refresh (all V145 fixes live in index.html, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
