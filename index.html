@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<!-- V145 | build:20261205 | 第七份外部审查（对已交付 V144 的逐行核查）9 项发现全部采纳（致命1+高危2+中高危1组4+中危2+低危3，逐项在代码中核实属实；保持 V144 前与 sw.js 离线机制稳定，仅必要精准修改）。致命1·sw.js 头部 V142 注释块有一行漏了行首 //（" (all V142 fixes live in index.html:"）——整个文件 SyntaxError 无法解析，navigator.serviceWorker.register 的失败被 .catch(function(){}) 静默吞掉：V144 的 SW 从未安装，用户离线一直停在旧缓存版本。修：该行补 //，CACHE_NAME shadow_v144_offline_v67→shadow_v145_offline_v68（SW 首次真正能装上，旧缓存走既有迁移逻辑合并）。高危2·换字幕源闭环缺口（V144 U2 引入）——cacheUI.load/loadFromUrl 缓存命中两路径中段都把缓存旧 URL 写回 #url-srt-1..3+INPUTS，尾部 force 拉取成功后 applyResults 只写 IDB 不回填输入框：输入框(旧)≠缓存槽位(新)，下次加载又 force 重拉旧字幕，新字幕被静默顶回老版本；force 失败/离线/超时则静默 return false，用户刚填的新链接已被旧 URL 覆写无痕丢失。修：两路径 force 拉取成功后重读缓存条目把【实际生效】的槽位 URL（含被清空的槽位）回填输入框+saveInput；失败时明确 toast 且把用户入口时填的新链接写回输入框（联网后一次加载即重试恢复）。高危3·cacheUI.load 的 _origSubUrls 归属判定用 CONST.SESSION（=上一个已加载音频）而非入口备份的 #url-audio——用户在「🌍 网络链接」选好 B 的链接还没点加载（SESSION 仍 A）时去离线缓存点 A 的「▶ 加载使用」：B 的字幕链接被当 A 的换源 force 拉进 A 的缓存（跨音频串台污染，违背 V99 口径）；反向（SESSION 为空/B）时 A 的新字幕链接又被漏判忽略。修：归属改用 backupUrlInputs.mp3 与 p.audioUrl 比对（_localModifiedQ 仍按 SESSION——backupSegments 确实归属它）。中高危4·换字幕与「本地修改/清空副轨/先导入再加载」四处衔接缺口：4a cacheUI.load 弹窗选「📝 用本地修改」后仍无条件 _fetchSubsIfMissing——force 拉到新字幕立即顶掉刚选好的本地版；4b loadFromUrl 缓存命中 if(!localModified) 整块屏蔽换源——本地改过时间轴（哪怕弹窗选了「💾 用缓存版本」）新字幕链接照样被静默忽略；统一口径=仅用户明确选 'local' 时跳过换源补拉。4c 清空 #url-srt-2/3 不算「换源」（检测要求 u 非空）且 applyResults 的 fresh.srts[i] 在输入为空时保留旧槽位——已删副字幕的 URL 下次加载又被填回输入框、与 segments（已无 text2/text3）脱节；修：检测增「输入空而缓存槽位有源」、force 且槽位输入为空时置 null；另以 app._nextEpFill 瞬态标记「⏭/磨耳朵下一集」自动配对刚改写过输入框的加载轮——空槽位不算用户清除，防自动连播把缓存里配对不到的副字幕静默清掉。4d 先「📄 字幕 1」导入本地新字幕、再点「▶ 加载使用」（SESSION≠本条目/为空）被缓存字幕静默覆盖无询问；修：importSub(k=0) 置 state._pendingLocalSub 瞬态标记，cacheUI.load/loadFromUrl 发现标记且备份段落非空时一并弹「📝 用本地修改 / 💾 用缓存版本」（'cancel' 保留标记，其余消费），_applyNewSegments/两处加载提交点/loadProject 统一清标记。中危5·_syncCacheSegments/_fetchSubsIfMissing/_ensureCacheSegments 三处 idbCache.put 都把从 IDB 读出的磁盘句柄 Blob 原样回写同一主键（V138 只给 refreshSubs 两分支做了重打包），loadFromUrl 缓存命中的 prepareAudioFromBlob 也无重取重试（cacheUI.load 有）——Safari/WebKit 句柄换装窗口（NotReadableError）误报「加载失败」回滚工程；V144 的 U0 入口 flush 让「写完立刻读」更频繁，防护必须同口径。修：V138 重打包抽成通用 helper app._repackBlob 供五处统一复用；缓存命中分支补 pRetry 重取记录重试（cached 改 let，重取成功后 srts/segments 元数据一并换用）。中危6·doShareRange/loadFilesForDateRange 倒序选日期时 `const t = d0` 复制的是 Date 对象引用——d0.setTime 后 t（同一对象）已等于 d1，第二次交换空转，d0/d1 都停在较早那天，区间统计/导出只剩 1 天（doPartialExport 用 Math.min/max 早就对）。修：改存 getTime() 数值。中危7·「⏰ 定时关闭」到期只停主音频——生词本「🎧 串烧连播」是独立 TTS/停顿定时器链（_llTmr/_llSent 兜底 tmr），engine.stopAll 不停它，睡前听单词到点后整晚继续播。修：到期回调补 vocabBook.listenLoopStop()。低危8·edTuneReset/edTuneSigned 改轴后 #start/end-input-i 的值要到 _edTuneRefresh 末尾才刷新——其开头的 _edFlushFocusInput（V143 引入）会把输入框里未刷新的旧值重新提交、顶掉刚重置/滚轮写入的新值（edAlignBoundary 早已先同步输入框，这两处漏对齐）；_edListenDown/_edFlowDown 仅 touchstart 有 flush，桌面 mousedown 没有。修：两函数改轴后立即同步输入框值+桌面 mousedown 分支补 flush。低危9·_mergeFullBackupItems 的 proofIdx 用 Number(b[k])——Number(null)/Number('')==0 参与比较，异常备份把本地 -1（从未校对）覆写成 0（进编辑页误定位第 1 句）；restoreProgress 的 parseInt(...||0) 缺第二层 ||0——存储混入非数字串时句号 NaN（ui.init 早已双 ||0）。修：排除 null/空串/undefined 再比；补第二层 ||0。升版：exportProject version 144→145+下载名 shadow_v145.json；全量备份/生词本 JSON version 145（无新增 localStorage 键——_pendingLocalSub/_nextEpFill 均为纯内存瞬态标记）；<title>/nav-title 统一 V145 -->
 <!-- V144 | build:20261205 | 用户实测「加载离线音频的新字幕并加载这个音频，编辑页底部字幕不变、练习页还是老内容」根因三处修复 + 外部审查 7 项全采纳（中2+中低2+低3，逐项核实属实；保持 V143 前与 sw.js 离线机制稳定，仅必要精准修改）。用户主诉三根因：U1·cacheUI.load（▶ 加载使用）无条件 state.segments=p.segments——与 loadFromUrl 缓存命中分支不同，此处从来没有 localModified 询问：本地导入的新字幕/滚轮微调未及同步进缓存的残余被旧字幕静默顶掉，尾部 app.save() 再把旧值写回 STORAGE，新字幕彻底丢失（编辑页列表+练习页全回老内容）。修：入口同款三问（SESSION==本条目 && 本地 segments 非空 && JSON 不同于缓存 → app._askSegmentChoice 弹「📝 用本地修改 / 💾 用缓存版本 / 取消」，选本地→_useSegs=backupSegments，取消→原工程零改动直接返回；后续 save()/_scheduleCacheSync 自然把本地版同步进缓存）。U2·loadFromUrl 缓存命中与 cacheUI.load 的 _fetchSubsIfMissing 见「缓存已有字幕」直接 return false——输入框换了字幕链接（明确换字幕源）被静默忽略、照旧用旧字幕。修：_fetchSubsIfMissing 增 force 参——两处调用点检测「输入框字幕 URL 与缓存 srts 槽位不一致」（fixUrl 双侧归一化，编码/解码形态不误报；音频链接须就是本条目——V99 外审2 口径防 A 的字幕拉给 B；cacheUI.load 用入口备份的原输入框值——该处输入框已被缓存 URL 覆写）→ force 绕过 hasSubs/手敲字幕保护/1h 节流强拉整轨替换（离线守卫保留不空耗超时；按钮文案区分「字幕链接已更换」）；拉取成功 applyResults 整轨重建+重点句/练熟勾按 ±1.5s 就近重映射（既有口径）。U0（放大器·=审1）·cacheUI.load 入口 V138 只 clearTimeout(app._cacheSyncTimer) 不落盘——1.5s(手改)/15s(滚轮)防抖窗内点「▶ 加载使用」，最后一程修改没进缓存即被 U1 顶掉。修：入口挂起定时器先 clearTimeout+await app._syncCacheSegments() 落盘再继续（同键先写后读、不与本次 idbCache.get 并发——V138 Safari Blob 句柄保护口径不变；代数守卫）；loadFromUrl 入口同款（其 state.segments=[]/SESSION 切换会让到点的 _syncCacheSegments 直接跳过——15s 窗内点「🚀 极速加载」同丢 A 的最后修改）。审查 7 项：1)（已并入 U0）。2) 0.3s 句长校验 IEEE-754 浮点误差——5.40-5.10=0.2999999999999998 时合法 0.30s 边界被误拦且提示自相矛盾「句长至少 0.3s（当前将变 0.30s）」并红闪弹回；联动预检反向漏检（下一句 5.31-5.01 同款浮点 <0.3 → _nextNowLen>=0.3 为 false 漏拦被截断成 <0.3s 脏数据）。修：updateSeg/edTuneSigned 主检+预检、previewMode.tuneWheel 双侧、edAlignBoundary 四处收边界判、applyShift 保底全改 1e-6 容差（只放行十进制精确边界，真 <0.3s 照拦）。3) _edListenDown 试听播放中（_edPlaying）点 ⏹：touchstart preventDefault 吞 blur 且早退分支不经过 _edListenFire——行内手改值悬在输入框未提交。修：touchstart 分支 preventDefault 后补 _edFlushFocusInput()（对齐 _edFlowDown；_edListenFire 内保留兜底）。4) 全量备份「智能合并」lib_meta 只对 idx/opened/fullTime 取优、proofDone/proofIdx 走「本机已有则跳过」——两端都校对过同一音频时备份的校对进度被丢弃。修：proofDone 数组去重取并集升序（对齐 PREVIEW.starred 口径）、proofIdx 有效非负取 Math.max。5) applyReAnalyze/importSub(k=0) 在连播流运行中执行时旧句音频不立即停（renderEditor 的 _edFlowStop(true,true) skipStop 不断音频）。修：applyReAnalyze 触发即 _edFlowStop(true,false)（覆盖 detectSilenceAsync 分析期间；V141 的 .then() 内停流点保留兜底）、importSub 主字幕替换前同款。6) #edflow-i/#edt-listen 滑离检测仅在 touchend 计算——按住滑走 >15px 未抬手超 0.5/0.55s 长按照样误触。修：新增 _edFlowMove/_edListenMove，两钮 markup 挂 ontouchmove，滑距 >15px 即刻取消长按定时器。7) sw.js 头部注释 V142 未随版本更新。修：头部注释改 V144（纯 ASCII 保持不变），CACHE_NAME shadow_v143_offline_v66→shadow_v144_offline_v67（无 SW 逻辑改动，仅强制刷新拿新 HTML）。升版：exportProject version 143→144+下载名 shadow_v144.json；全量备份 version 144（无新增 localStorage 键）；生词本 JSON version 144；<title>/nav-title 统一 V144 -->
 <!-- V143 | build:20261205 | 用户实测「手动改时间大多数情况改好了又被系统改回去」+「滚轮最多 3 秒不够用」根因分析与修复（保持 V142 前与 sw.js 离线机制稳定，仅必要精准修改）。根因三组：A·手输被吞提交（主根因）——行内时间输入框 onchange 只在失焦/回车时触发，而编辑页热键「▶ 试听 edt-listen」与「行右缘 ▶ 连播键 _edFlowDown」的 touchstart 均为触摸双轨去重而 preventDefault，直接吞掉 blur：用户改完输入框不回车就点试听/连播，值从未写入 state（试听播的还是旧时间段），随后 _edTuneRefresh 把输入框回写为 state 旧值——眼睁睁看着自己改的值被「改回去」（有时成功＝先点了空白处自然 blur 提交）。修：新增 _edFlushFocusInput()（读 activeElement，若是编辑页时间输入框且值与 state 差 ≥0.005 则走 updateSeg 正常校验链提交；_edFlushBusy 防重入不成环），接入三处——_edTuneRefresh 回写显示前（覆盖显示前先落盘）、_edListenFire 起播前（播的才是新时间段）、_edFlowDown 按键前（流播的还是旧轴）。B·校验拦截静默回弹——updateSeg 六道拦截（非数字/倒置×2/负数/句长 0.3/句尾挤压下一句）+ edTuneSigned 六道预检，原来只 toast（1.2s 即散）+静默还原输入框；大改（>3s 的切点）大概率撞「句长至少 0.3s」「句尾延后会挤掉下一句」，用户没看到 toast 只见输入框弹回旧值，误以为「系统又给我改回去」。修：新增 _edRejectFlash(i,k)——拦截时输入框红底红描边（.time-input.ed-reject）800ms 自动熄灭，为什么被拒一眼可见（updateSeg 六处+滚轮预检六处全接）。C·autoSyncNextStart 联动静默改邻句——改 A 句句尾 → B 句句首被自动顺延覆盖且无任何提示（仅截断时才 toast），用户再改 B 句/再看 B 句时间变了不知谁改的，误以为「我改好的又被改回去」。修：联动顺延量 ≥0.01 且手输路径（opts.noPush 未传；滚轮路径的句尾偏移 toast 已整合不弹防刷屏）时 toast「↪ 下一句句首已自动顺延 → X.XXs（联动开关可关）」，1.5s 节流防步进连发刷屏。D·滚轮 ±3.0 上限不够——用户需要改超过 3 秒的切点：_edBuildWheels 档位 -30~+30 → -50~+50（±3.0s→±5.0s，0.1 步进不变；V90 曾 2.0→3.0 同款扩容）、_edTuneRefresh _clampOff 同步 ±5、滚轮 title 文案同步「-5.0~+5.0s」并加提示「要改超过 5 秒请直接改行内时间输入框（回车/点空白处提交）」；手输输入框才是任意大改正道（写入即重定基准，滚轮从新基准再 ±5 微调），两者互补。操作口径（回复用户）：大改时间＝点行内数字框输入新值→回车或点空白处提交（V143 起点试听/连播键也自动提交）；±5 内微调＝滚轮；组合＝先输入框大改再滚轮细调。升版：sw.js 缓存名 shadow_v142_offline_v65→shadow_v143_offline_v66（无 SW 逻辑改动，仅强制刷新拿新 HTML）；exportProject version 142→143+下载名 shadow_v143.json；全量备份 version 143（无新增 localStorage 键）；生词本 JSON version 143；<title>/nav-title 统一 V143 -->
 <!-- V142 | build:20261205 | V141 外部审查 7 项全采纳（高1+中2+中低1+低3，逐项在代码中核实属实）+ 用户实测「要点停止、再点播放、再点停止才出滚轮」四根因全修（保持 V139 前与 sw.js 离线机制稳定，仅必要精准修改）。审查修复：1)【高·必现崩溃】_proofDone 初始 null + _proofLazyInit 首行 'if(_proofUrl===u) return' 双杀——全新应用无音频纯导入字幕/添加空行/直接改轴时 ''==='' 恒早退，_proofDone 永远 null：edProofToggle 点「✓ 校对」this._proofDone.has(i) 直接 TypeError 崩、updateSeg 改轴 _proofMark 静默跳过不打 ✓。修：app 初始化改 new Set()；_proofLazyInit 早退补 && this._proofDone；edProofToggle 开头补 if(!this._proofDone) new Set() 兄弟兜底。2)【中·数据丢失】edTuneSigned 去掉重复 save() 后滚轮记的 _os/_oe 不落盘——updateSeg 内部按 V94 规则先 delete seg._os/_oe 再 this.save()（此时落盘的是已删基准版本），滚轮随后补回 seg._os=base/_oe=base 仅在内存，刷新/重开后滚轮回零、「↺ 重置」钮熄灭失效。修：补回基准后直接 safeSetItem(CONST.STORAGE, JSON.stringify(state.segments))（不走 this.save()——其 _scheduleCacheSync() 默认 1.5s 会冲掉滚轮 15s 长防抖，含音频 Blob 缓存被提前回写）。3)【中·时间倒置】edAlignBoundary 双侧同时重叠时 ovlNext 判「ne-cur.start>=0.3」用未扣减的原 cur.start——若 ovlPrev 已决定 curStart:ns，实际句长仅剩 ne-simS（反例 prev 0~2/cur 1.5~2.5/next 2.1~4 双侧同时可改→cur 收成 2.01~2.09 仅 0.08s；next 1.95 起步→收成 2.01~1.94 start>end 倒置，播放/微调全部异常）。修：收集阶段维护模拟边界 simS/simE 链式校验（ovlPrev 采纳 curStart 同步 simS=ns；ovlNext 用 ne-simS 判句长、fallback ns2 用 simE+0.01），保证双改后句长≥0.3 且不倒置。4)【中低·视觉失效】_edTuneRefresh 末尾残留 V140 粗粒度全亮块（任一侧重叠就把选中行 start/end 两框同时 .ed-ovl）——且在 renderEditor/edTuneSel 的 _edSyncOvlRow 之后执行直接盖掉分侧点亮，单侧重叠也双侧变黄、分侧高亮永远失效。修：删粗粒度块，改调 _edSyncOvlRow(_edSelIdx) 统一就地维护（幂等）。5)【低】loadProject 清空 _proofUrl 前不 flush——旧音频 800ms 防抖窗内导入无 mp3 工程，_proofUrl 被覆写成 ''，挂起的 _proofT 到点 _proofFlushNow 因 !this._proofUrl 早退，最后一次校对进度丢失。修：清空前 if(this._proofT) _proofFlushNow()。6)【低】edTuneSigned 走 updateSeg 时 _warnOverlap 先弹「⚠️ 与相邻句重叠…」，滚轮自身的「句首/句尾偏移…；⚠️ 重叠…」1.2s 后再弹一条——重复双响。修：updateSeg 增 noWarn 参（滚轮路径 noPush:true,noWarn:true；手输/步进路径保持原提醒）。7)【低】edProofDone 统计直读 _proofDone.size 与 _proofSyncStats 过滤口径不一致（越界旧下标残留时顶部/底部句数不同）→ 同口径过滤计数；_edFlowDown 长按回调 wasPlayingThis=(on&&idx===i) 把「single 单听中再长按同一行」误升级成连播（播完接下一句）→ 改 wasFlowingThis=(on&&!single&&idx===i)，single 单听中再长按仍单听。用户实测四根因（滚轮偶发不出）：A·长按 400ms 太短——想点 ⏹ 停止的「稍稳重按法」（常见 400~500ms）被劫持成「重听当前句」：stopAll 后本句从头重播（用户感知＝停了又播），无滚轮，再点一次 ⏹ 才停出滚轮 → 阈值 400→550ms + 长按触发即刻 toast「🔊 长按重听本句（播完续连播）/🔊 单听本句（播完即停）」（句被重播不再神秘，想停再轻点一次 ⏹ 即出滚轮）；B·句间停顿期（800ms gap，idx 停在刚播完句）按 ⏹ 同被劫持——V141(二6) 契约「停顿期点 ⏹＝停止+停留+弹微调条」本无短按限定 → 停顿窗口（_edFlowDownSame && _gapTmr）不武装长按定时器，任意按住时长一按即停出滚轮；C·滚轮改完自动试听（_edPlaying）播放中点本行右缘键（流关着显示 ▶）——原按「起播」处理：stopAll+收起微调条+从本句起连播，滚轮被收走、句子又从头响一遍（另一条「停止→播放→停止」主路径）→ _edFlowUp 补分支：_edPlaying && _edSelIdx===i 时＝stopAll 停试听+edTuneSel(i,true) 微调条保持展开+toast「⏹ 已停止试听」；D·edTuneSel keepOpen 分支原只滚动不重挂——条子处于隐藏态而 _edSelIdx 未清时（_edTuneRefresh 行 DOM 缺席时曾置 display=none）⏹ 停止后走该分支只滚不显 → keepOpen 分支先 _edTuneRefresh() 幂等重挂+display=block+回显滚轮。行键 title 文案同步新交互（0.55s/试听中再点=停试听/停顿期再点=停止停留）。升版：sw.js 缓存名 shadow_v141_offline_v64→shadow_v142_offline_v65（无 SW 逻辑改动，仅强制刷新拿新 HTML）；exportProject version 141→142+下载名 shadow_v142.json；全量备份 version 142（无新增 localStorage 键）；生词本 JSON version 142；<title>/nav-title 统一 V142 -->
@@ -92,7 +93,7 @@ sw.js 缓存名升 shadow_v94_offline_v14；exportProject/全量备份 version 9
 <!-- V87 | build:20261116 | iOS 划词入本实操修复 + 375px 小屏两行布局收尾：1) 浮条点空修复（本轮唯一实战 Bug）——iPhone 长按划好短语后手指点「＋入生词本」，系统在 touchstart 阶段就收起蓝色选区，selectionchange 的 30ms 检查先于 click 把浮条藏掉/读到空选区，报"没有选中的词"。三件套修法：① #pv-sel-add 容器加 onmousedown preventDefault（桌面按下按钮瞬间不丢划选）；② checkSelBar 把有效选中文本暂存 _pendingSel，空选区时延迟 180ms 再藏浮条（普通点空白取消只慢 0.18s 肉眼无感，窗口内新选区会刷新暂存）；③ addFromSelection 实时选区优先、暂存值兜底，dismissSelBar/hideSelBar/退出预习同步清暂存+定时器。2) 重点句设置行 375px 一线排齐——原 ~368px 超出 351px 内宽，↺ 被挤到第二行；gap 5→4px、连读钮 padding 9→7px、遍数轮新增 #focus-reps-sel 最小宽 44px、速率轮 56→50px、留白轮 76→68px、秒数框 42→38px、↺ 34→32px，总宽压到 ~324px。3) 跟读界面入口行去掉冗余"⭐N 个重点句"提示——红角标已显示数量，352px 比 351px 内宽多 1px 会把速率滚轮挤换行；updateBadge 移除 hint 逻辑与 span 元素。全量备份 version 86→87；sw.js 缓存名升 shadow_v87_offline_v7；版本号统一到 V87 -->
 <!-- V86 | build:20261116 | 外部审查修复 3 Bug + 2 优化 + 双界面布局收尾：Bug:1) iPhone/iPad 长按划选短语解锁——去掉 .pw 的 user-select:none（原触摸设备禁选锁死系统选词手柄；轻点=入生词本 与 长按拖选=浮条入本 互不干扰，onBoxTap 开头已有划选兜底）；2) 连读占用 engine.mode='FOCUS_READ'（原连读期间 mode 为 IDLE——锁屏自动暂停不生效、锁屏/耳机"播放"键误走 playOnce 打断连读变单句；现锁屏暂停开关对连读生效，锁屏播放键恢复当前句后连读链继续；stopAll 自动复位 IDLE 并联动停连读，同 PREVIEW_PLAY 先例）；3) 预习重点句 key 统一过 net.fixUrl——带中文/空格的音频链接"联网首载存未编码 URL、缓存命中回填编码 URL"导致重点句找不到（界面 0 句但数据还在）；loadFromStorage 逐条 fixUrl 比对找回旧记录，saveToStorage 顺手清理同音频旧 key 防双份漂移。优化:4) 连读最后一句播完不再干等留白直接弹"完成"（后面无未练熟句时跳过 setTimeout）；5) engine._playSeq 播放代数——快速连点"下一句/播单句"时旧 play() 晚到 resolve 不再抢注 _pendingPlayCleanup 提前暂停新句（stopAll/playSegment/_playSegmentTimed 三处接入，catch 里非 AbortError 也查代数）。布局:6) 重点句设置合并一行——连读按钮再缩小(文案缩短为"▶ 连读"/"⏹ 停止")与留白同行，去掉"遍数/速率"文字标签(滚轮选项自说明)，秒数输入框仅固定模式显示；7) 跟读界面速率滚轮选项去掉"速率 "前缀+"查看重点句"缩为"⭐ 重点句"+预习提示缩为"⭐N 个重点句"——iPhone 上速率不再被挤换行成"单独角落"，与预习模式真正同行。sw.js v6:8) install 先把旧版本缓存里的页面响应迁移进新缓存再尝试 './'（404 静默）——独立文件名部署(目录无默认首页)时 SW 也能安装成功，升级后断网仍有旧页面兜底；全量备份 version 85→86；版本号统一到 V86 -->
 <!-- V85 | build:20261116 | 跟读/重点句交互升级（预习句首尾微调机制不变）：锁屏重启修复：1) 区间循环/磨耳朵推进句时 app.saveIndex() 轻量持久化 INDEX（原只更新内存，锁屏期间页面被 iOS 回收重载后 restoreProgress 会回退到旧 INDEX——"听到50句回来又从第1句播"的主因）；2) toggleRangeLoop 改"从当前句继续"——currIndex 已在区间内时从该句起播（锁屏暂停→再点循环不再跳回区间第一句），toast 提示；3) 设置新增「锁屏自动暂停」开关（默认关，'shadow_v85_lock_pause'，hidden 且开启时 stopAll——挂机磨耳朵请保持关闭）。跟读界面：4) 速率 6 按钮条改滚轮 select（iOS 弹原生 picker）移到预习模式入口行右侧（省一整行）；5) iPhone/iPad 页码输入框点按即清空+失焦空值还原（Windows 保持原样，_isIOSDevice 含 iPadOS 伪装 Mac 检测）。重点句练习：6) 连读按钮宽度约减 30%；7) 遍数 1/2/3 与速率改滚轮 select；8) 留白设置行——「单句循环跟读留白」升级为「循环跟读留白（单句/连读）」统一控制：固定模式秒数可自定义（0.2~20s，默认 1.5s，'shadow_v85_loop_gap_sec'），连读句间/遍间隔从固定 600ms 改为跟随留白设置（calcLoopGapMs 统一计算，要回 0.6s 把秒数改成 0.6 即可），单句循环最短留白从 1s 放宽到 0.2s；9) ↺ 一键重置（遍数1/速率1.0×/留白固定1.5s，resetFocusSettings）。文案：10) 生词本提示补"长按划选短语"（iOS 划词入口此前不可发现）。全量备份 keys 并入 'shadow_v85_loop_gap_sec'/'shadow_v85_lock_pause'，version 84→85；sw.js 缓存名升 shadow_v85_offline_v5；版本号统一到 V85 -->
-<title>影子跟读 Pro V144</title>
+<title>影子跟读 Pro V145</title>
 <meta name="theme-color" content="#15803D">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -849,7 +850,7 @@ body { font-family: 'Google Sans', Roboto, sans-serif; margin: 0; padding: 0; ba
 <div id="backup-remind-bar" onclick="app._backupRemindGo()"><span id="backup-remind-text"></span><span id="backup-remind-close" onclick="event.stopPropagation(); app._backupRemindSnooze()" title="今天不再提醒">✕</span></div>
 <div class="navbar">
     <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-        <div class="nav-title">🎧 影子跟读 V144</div>
+        <div class="nav-title">🎧 影子跟读 V145</div>
         <button class="nav-help-btn" onclick="helpPage.open()" title="常用功能说明：保存/备份区别 · 完整学习流程 · 生词本 AI 补全闭环 · 字幕编辑技巧 · iPhone/iPad 贴士">❓ 说明</button>
     </div>
     <div class="mode-switch">
@@ -2261,20 +2262,34 @@ const cacheUI = {
             // 离线音频的新字幕再加载这个音频，编辑页底部字幕不变、练习页还是老内容」）。对齐同款询问。
             // 另记录触发 force 补拉的原输入框字幕 URL（音频链接须就是本条目——V99 外审2 口径防 A 的字幕拉给 B）。
             const _localSessMp3 = net.fixUrl(localStorage.getItem(CONST.SESSION) || '');
-            const _sameAudioQ = _localSessMp3 === net.fixUrl(p.audioUrl || '');
+            const _sameAudioQ = _localSessMp3 === net.fixUrl(p.audioUrl || ''); // backupSegments 的归属口径（内存工程=SESSION 那个音频）
             const _cachedSegs0 = Array.isArray(p.segments) ? p.segments : [];
             const _localModifiedQ = _sameAudioQ && Array.isArray(backupSegments) && backupSegments.length > 0
                 && JSON.stringify(backupSegments) !== JSON.stringify(_cachedSegs0);
             let _useSegs = null; // null=照旧用缓存
             let _origSubUrls = null; // V144(U2): 输入框字幕链接与缓存槽位不一致时保留原值供 force 补拉
-            if (_sameAudioQ) {
+            let _choiceLD = null; // V145(审4a): 'local'=用户明确选了用本地修改——跳过换源补拉
+            // V145(审3): 输入框字幕归属改用【入口备份的 #url-audio】判定（原用 SESSION=上一个已加载音频：
+            // 用户在「🌍 网络链接」选好 B 的链接还没点加载时 SESSION 仍是 A——按 SESSION 判会把 B 的字幕链接
+            // 当 A 的换源 force 拉给 A，跨音频污染 A 的缓存；反向 SESSION 为空/B 时 A 的新字幕链接又被漏判
+            // 忽略、还被中段覆写丢链接）。_localModifiedQ 仍按 SESSION——backupSegments 确实归属它。
+            const _inputSameAudio = net.fixUrl(String(backupUrlInputs.mp3 || '').trim()) === net.fixUrl(p.audioUrl || '');
+            if (_inputSameAudio && !app._nextEpFill) {
                 const _oS = [net.fixUrl(String(backupUrlInputs.s1 || '').trim()), net.fixUrl(String(backupUrlInputs.s2 || '').trim()), net.fixUrl(String(backupUrlInputs.s3 || '').trim())];
                 const _slotUq = function(ix) { try { return net.fixUrl(((p.srts || [])[ix] || {}).url || ''); } catch(eSq) { return ''; } };
-                if (_oS.some(function(u, ix) { return u && u !== _slotUq(ix); })) _origSubUrls = _oS;
+                // V145(审4c): 「输入清空而缓存槽位有源」也算换源（用户明确移除该副字幕）；_nextEpFill=「⏭ 加载
+                // 下一集」自动配对刚改写过输入框——配对缺失的空槽位不算用户清除，防自动连播把缓存里配对不到的
+                // 副字幕静默清掉
+                if (_oS.some(function(u, ix) { return (u && u !== _slotUq(ix)) || (!u && _slotUq(ix)); })) _origSubUrls = _oS;
             }
-            if (_localModifiedQ) {
+            // V145(审4d): 刚导入过本地字幕还没加载音频（SESSION 不一定是本条目，_localModifiedQ 判不到）——
+            // 静默用缓存顶掉之前一并询问
+            const _pendingSubQ = !!(state._pendingLocalSub && Array.isArray(backupSegments) && backupSegments.length > 0);
+            if (_localModifiedQ || _pendingSubQ) {
                 const _choice = await app._askSegmentChoice();
                 if (state._audioLoadSeq !== _seq) return; // 弹窗等待期间用户又加载了别的——本任务作废
+                _choiceLD = _choice;
+                if (state._pendingLocalSub && _choice !== 'cancel') state._pendingLocalSub = false; // 选择已消费（'cancel' 保留——本地工程原样，下次加载再问）
                 if (_choice === 'cancel') { ui.toast('已取消加载，当前工程保持不变'); return; }
                 if (_choice === 'local') _useSegs = backupSegments;
             }
@@ -2306,6 +2321,7 @@ const cacheUI = {
             state.segments = _useSegs || (Array.isArray(p.segments) ? p.segments : []);
             try { app._edBarHide(); } catch(eEd) {} // V139(审·低5): 切换音频统一收起微调条——旧音频第 i 句选中的 #ed-tune-bar/_edSelIdx 不再带进新音频第 i 句（loadFromUrl 入口清屏路径天然收起，本路径/restoreProgress/loadProject 原先漏收）
             _committed = true; // V137(用户Bug2): 提交点——音频 src/objectURL/buffer/segments 已落位，此后任何异常都不再把已成功的加载当失败回滚
+            try { state._pendingLocalSub = false; } catch(ePls2) {} // V145(审4d): 加载已提交（无弹窗路径=备份空/内容一致静默采用缓存版）——导入保护标记消费完毕
             state.subFileNames = {1:'', 2:'', 3:''};
             // V94: 从 lib_meta 恢复上次句号（换音频再换回来不再回到第 1 句）
             let _liStart = 0;
@@ -2379,14 +2395,43 @@ const cacheUI = {
             // V98(用户2/5): 缓存里从来没有字幕而字幕 URL 可得（输入框现值或缓存 srts）——联网补拉
             // 后上传的新字幕（loadFromUrl 缓存命中分支同款）
             let _gotSubs = false;
-            try {
-                const _bs = i => net.fixUrl(document.getElementById('url-srt-' + (i + 1)).value.trim());
-                // V144(U2): 输入框字幕链接与缓存槽位不一致（_origSubUrls 已捕获）时 force 强拉整轨替换——
-                // 原路径输入框此时已被缓存 URL 覆写、_bs 读到的是旧值，须传入口备份的原值
-                const _forceLD = !!_origSubUrls;
-                _gotSubs = await app._fetchSubsIfMissing(p, _forceLD ? _origSubUrls[0] : _bs(0), _forceLD ? _origSubUrls[1] : _bs(1), _forceLD ? _origSubUrls[2] : _bs(2), _seq, _forceLD);
-            } catch(eSub) {}
-            if (state._audioLoadSeq !== _seq) return; // 补拉等待期间用户又加载了别的——本任务作废
+            if (_choiceLD !== 'local') { // V145(审4a): 用户明确选了「用本地修改」——不再补拉/强拉（拉到会立即顶掉刚选好的本地版；想换走「↻ 刷新字幕」）
+                try {
+                    const _bs = i => net.fixUrl(document.getElementById('url-srt-' + (i + 1)).value.trim());
+                    // V144(U2): 输入框字幕链接与缓存槽位不一致（_origSubUrls 已捕获）时 force 强拉整轨替换——
+                    // 原路径输入框此时已被缓存 URL 覆写、_bs 读到的是旧值，须传入口备份的原值
+                    const _forceLD = !!_origSubUrls;
+                    _gotSubs = await app._fetchSubsIfMissing(p, _forceLD ? _origSubUrls[0] : _bs(0), _forceLD ? _origSubUrls[1] : _bs(1), _forceLD ? _origSubUrls[2] : _bs(2), _seq, _forceLD);
+                } catch(eSub) {}
+                if (state._audioLoadSeq !== _seq) return; // 补拉等待期间用户又加载了别的——本任务作废
+                // V145(审2): 换源拉取成功——重读缓存条目把【实际生效】的槽位 URL 回填输入框+INPUTS（中段已把
+                // 缓存旧 URL 写回输入框/INPUTS，而 applyResults 只写 IDB 不回填；不回填则下次加载检测「输入框(旧)
+                // ≠缓存(新)」又 force 重拉旧字幕，把新字幕静默顶回老版本）；失败——明确提示+保留用户刚填的新链接
+                //（原静默返回 false 且输入框已被旧 URL 覆写，新链接无痕丢失）
+                if (_origSubUrls) {
+                    if (_gotSubs) {
+                        try {
+                            const _p2 = await idbCache.get(id);
+                            if (state._audioLoadSeq !== _seq) return;
+                            if (_p2 && _p2.audioBlob) {
+                                const _srU = function(i2) { try { return (((_p2.srts || [])[i2] || {}).url || ''); } catch(eU2) { return ''; } };
+                                document.getElementById('url-srt-1').value = _dispU(_srU(0));
+                                document.getElementById('url-srt-2').value = _dispU(_srU(1));
+                                document.getElementById('url-srt-3').value = _dispU(_srU(2));
+                                app.saveInput();
+                            }
+                        } catch(eUw5) {}
+                    } else {
+                        try {
+                            document.getElementById('url-srt-1').value = _dispU(_origSubUrls[0] || '');
+                            document.getElementById('url-srt-2').value = _dispU(_origSubUrls[1] || '');
+                            document.getElementById('url-srt-3').value = _dispU(_origSubUrls[2] || '');
+                            app.saveInput();
+                        } catch(eUw6) {}
+                        ui.toast('⚠️ 新字幕链接本次未拉成（离线/超时/链接无效）——已保留你填的新链接，联网后再点一次「▶ 加载使用」即重试；本次先用缓存字幕');
+                    }
+                }
+            }
             // V119(根因1): 补拉之后 segments 仍为空（无配套字幕/字幕文件名不匹配/字幕下载或解析失败/
             // V117 残缺遗留/6 秒补拉超时先离线打开）——用已解码的 audioBuffer 走智能断句兜底并回写缓存：
             // 离线点「▶ 加载使用」必定能播、能进练习/预习，绝不再撞「请先加载内容」死锁在编辑页
@@ -6236,6 +6281,10 @@ const app = {
         }
         this._edTuneMergeAt = _now;
         this.updateSeg(this._edSelIdx, which, String(target), { noPush: true, noWarn: true }); // 校验链/联动/还原输入框照旧走 updateSeg；V142(审6): noWarn——updateSeg 里 _warnOverlap 的「⚠️ 与相邻句重叠…」与本条整合后的「句首/句尾偏移…；⚠️ 重叠」重复，toast 队列 1.2s 一条连弹两声
+        try { // V145(审8): updateSeg 成功路径不回写当前输入框 .value（要到 _edTuneRefresh 末尾才刷新）——先同步，防其开头的 _edFlushFocusInput 拿旧值把刚写入的滚轮新值顶回去（拦截路径无影响：updateSeg 已自行还原输入框）
+            const _inpW = document.getElementById(which + '-input-' + this._edSelIdx);
+            if (_inpW) { const _wv = (which === 'start') ? seg.start : seg.end; if (isFinite(_wv)) _inpW.value = _wv.toFixed(2); }
+        } catch(eIw) {}
         const after = (which === 'start') ? seg.start : seg.end;
         if (Math.abs(after - target) < 0.001) { // 写入成功（未被校验拦下）——补记原始时间
             if (which === 'start' && seg._os === undefined) seg._os = base;
@@ -6276,6 +6325,11 @@ const app = {
         if (seg._os !== undefined) seg.start = seg._os;
         if (seg._oe !== undefined) seg.end = seg._oe;
         delete seg._os; delete seg._oe;
+        try { // V145(审8): 先同步行内输入框再走 _edSyncOvlAround/_edTuneRefresh——其开头的 _edFlushFocusInput 会把输入框里尚未刷新的旧值重新提交、顶掉刚重置的新值（对齐 edAlignBoundary 既有做法）
+            const _siR = document.getElementById('start-input-' + this._edSelIdx), _eiR = document.getElementById('end-input-' + this._edSelIdx);
+            if (_siR && isFinite(seg.start)) _siR.value = seg.start.toFixed(2);
+            if (_eiR && isFinite(seg.end)) _eiR.value = seg.end.toFixed(2);
+        } catch(eRi) {}
         this.save();
         this._scheduleCacheSync(15000);
         try { this._dropShiftSnap(); } catch(eSn) {} // V101(外审二4): 重置改过时间——平移快照作废
@@ -6305,6 +6359,7 @@ const app = {
             try { if (e.cancelable) e.preventDefault(); } catch(err) {}
             try { this._edFlushFocusInput(); } catch(eFf4) {} // V144(审3): preventDefault 吞 blur——播放中点 ⏹ 的早退分支不经过 _edListenFire，行内手改值先提交（对齐 _edFlowDown；_edListenFire 内保留兜底）
         } else if (this._edByTouch) { return; }
+        else { try { this._edFlushFocusInput(); } catch(eFfD) {} } // V145(审8): 桌面 mousedown——焦点仍在行内时间输入框时同样先提交（无焦点时幂等空操作；blur 后 change 的兜底重复提交无副作用）
         const p = (e && e.touches && e.touches[0]) || (e && e.changedTouches && e.changedTouches[0]) || (e && { clientX: e.clientX, clientY: e.clientY }) || null;
         this._edLX = p ? p.clientX : null; this._edLY = p ? p.clientY : null;
         if (this._edPlaying) { // 播放中点按=停止
@@ -6483,6 +6538,7 @@ const app = {
             try { if (e.cancelable) e.preventDefault(); } catch(err) {}
             try { this._edFlushFocusInput(); } catch(eFf3) {} // V143: preventDefault 吞 blur——按键前先提交焦点输入框的手改值（否则流播的还是旧轴）
         } else if (this._edFlowByTouch) { return; }
+        else { try { this._edFlushFocusInput(); } catch(eFfD2) {} } // V145(审8): 桌面 mousedown 同款
         const p = (e && e.touches && e.touches[0]) || (e && e.changedTouches && e.changedTouches[0]) || (e && { clientX: e.clientX, clientY: e.clientY }) || null;
         this._edFlowLX = p ? p.clientX : null; this._edFlowLY = p ? p.clientY : null;
         this._edFlowLongFired = false;
@@ -7015,6 +7071,7 @@ const app = {
             // P3-6: 睡眠定时结束时先停 AI 模式 + 关常亮锁，再 stopAll，避免后台继续运行
             if (aiMode.active) aiMode.stop();
             if (wakeLock.enabled) wakeLock.release();
+            try { if (typeof vocabBook !== 'undefined' && vocabBook._ll && vocabBook._ll.on) vocabBook.listenLoopStop(); } catch(eVb) {} // V145(审7): 串烧连播是独立 TTS/停顿定时器链（_llTmr/_llSent 兜底 tmr）——engine.stopAll 只停主音频不停它，睡前听单词到点后会整晚继续播
             engine.stopAll(); ui.toast("⏰ 定时结束");
             disp.style.display='none';
             if (this.sleepIntervalId) { clearInterval(this.sleepIntervalId); this.sleepIntervalId = null; }
@@ -7223,7 +7280,7 @@ const app = {
         };
         try {
             // ============ 1) 先查离线缓存 ============
-            const cached = await idbCache.get(projectId);
+            let cached = await idbCache.get(projectId); // V145(审5): const→let——首次读取失败重取记录后换用重取记录（V139 审·低2 口径）
             if (cached && cached.audioBlob) {
                 ui.setLoadBtnText("✅ 命中离线缓存...");
                 // 检查本地是否有针对同音频修改过的 segments（用内存里的备份判断）
@@ -7235,8 +7292,13 @@ const app = {
                 const localModified = sameAudio && JSON.stringify(backupSegments) !== JSON.stringify(cachedSegs);
                 let useSegments = cachedSegs;
                 let _fetchedSubs = false; // V98(用户2/5): 缓存无字幕时是否补拉到了新字幕（决定收尾提示文案）
-                if (localModified) {
+                let _choiceLC = null; // V145(审4a/4b): null=没弹窗——仅用户明确选 'local' 时跳过换源补拉
+                // V145(审4d): 刚导入过本地字幕还没加载音频（SESSION 不一定是本条目，localModified 判不到）——
+                // 静默用缓存顶掉之前一并询问
+                if (localModified || (state._pendingLocalSub && Array.isArray(backupSegments) && backupSegments.length > 0)) {
                     const choice = await this._askSegmentChoice();
+                    _choiceLC = choice;
+                    if (state._pendingLocalSub && choice !== 'cancel') state._pendingLocalSub = false; // 选择已消费（'cancel' 保留——本地工程原样，下次加载再问）
                     if (choice === 'cancel') {
                         // V84.3: 弹窗等待期间可能已有新加载接管——只在代数未变时回滚
                         if (state._audioLoadSeq === _seq) { restoreBackup(); ui.toast('已取消加载，原工程已恢复'); }
@@ -7245,7 +7307,21 @@ const app = {
                     if (choice === 'local') useSegments = backupSegments;
                 }
                 // V83.2: 用 prepareAudioFromBlob 重建带明确 MIME 的内存 Blob（解决 iOS Safari 无法直接播 IDB Blob）
-                const { objectUrl: cacheUrl, audioBuffer: cacheDecoded } = await prepareAudioFromBlob(cached.audioBlob, cached.name || cached.audioUrl || mp3);
+                // V145(审5): 补重取重试兜底（对齐 cacheUI.load / V138）——刚被回写过的缓存条目，其 IDB 磁盘句柄
+                // Blob 在 WebKit/Safari 上偶发 NotReadableError/UnknownError（句柄与磁盘数据换装窗口），重取一次
+                // 记录多数自愈；重取成功后元数据一并换用（V139 审·低2 口径），仍失败才走「加载失败」回滚
+                let _prepC = null;
+                try {
+                    _prepC = await prepareAudioFromBlob(cached.audioBlob, cached.name || cached.audioUrl || mp3);
+                } catch(ePrepC) {
+                    console.warn('[loadFromUrl 缓存命中] 音频 Blob 首次读取失败，重取记录重试一次:', ePrepC);
+                    const cachedRetry = await idbCache.get(projectId);
+                    if (state._audioLoadSeq !== _seq) return; // 重取等待期间用户又触发了别的加载——本任务作废
+                    if (!(cachedRetry && cachedRetry.audioBlob)) throw ePrepC;
+                    _prepC = await prepareAudioFromBlob(cachedRetry.audioBlob, cachedRetry.name || cachedRetry.audioUrl || mp3);
+                    cached = cachedRetry; // 元数据同步换用重取记录——防旧 cached 的 segments/srts 滞后于重取记录
+                }
+                const { objectUrl: cacheUrl, audioBuffer: cacheDecoded } = _prepC;
                 // V84.3: 代数检查前移——被更新加载取代时只回收自己刚建的 URL，不覆盖新任务的 src/state
                 if (state._audioLoadSeq !== _seq) { try { URL.revokeObjectURL(cacheUrl); } catch(e) {} return; }
                 // V136(高2b): 换轨点前的用户意图复核——keepPlaying（自动连播）下载期间用户主动暂停/切页/
@@ -7305,17 +7381,54 @@ const app = {
                 // V81: 重新加载该音频已有的预习重点句（防角标假失踪）
                 previewMode.loadFromStorage(); previewMode.updateBadge();
                 // V98(用户2/5): 缓存里从来没有字幕（当初下载时只有音频）而这次带了字幕 URL——联网补拉
-                // 后上传的新字幕；本地改过字幕（localModified）时不自动替换（尊重改动，可走 ↻ 刷新字幕）
-                if (!localModified) {
+                // 后上传的新字幕。V145(审4a/4b): 闸门从「本地改过字幕」改为「用户明确选了用本地修改」——
+                // 本地改过但在弹窗选了「💾 用缓存版本」=明确要缓存侧内容，输入框换的新字幕链接照常 force
+                // 拉取替换（原 if(!localModified) 把整个换源块拦死，新字幕 URL 被静默忽略）；选「用本地
+                // 修改」时跳过（拉到会立即顶掉刚选好的本地版）
+                if (_choiceLC !== 'local') {
                     // V144(U2·用户主诉): 输入框字幕链接与缓存槽位不一致=用户明确换了字幕源——原
                     // _fetchSubsIfMissing 见缓存「已有字幕」直接 return false，新字幕 URL 被静默忽略、
                     // 照旧用旧字幕（用户实测「加载离线音频的新字幕+加载这个音频，编辑页/练习页全是老
                     // 内容」）。换源时带 force 强拉整轨替换（1h 节流/手敲字幕保护一并放行；离线守卫保留
                     // ——离线照旧秒开不空耗 15s 超时）
                     const _slotU = function(ix) { try { return net.fixUrl(((cached.srts || [])[ix] || {}).url || ''); } catch(eS) { return ''; } };
-                    const _subsChanged = !!(s1 || s2 || s3) && [ [s1, 0], [s2, 1], [s3, 2] ].some(function(pr) { return pr[0] && pr[0] !== _slotU(pr[1]); });
+                    // V145(审4c): 「输入清空而缓存槽位有源」也算换源（用户明确移除该副字幕）——但仅限用户
+                    // 自己填的输入框（app._nextEpFill=「⏭ 加载下一集」自动配对刚改写过输入框，配对缺失的
+                    // 空槽位不算用户清除，防自动连播把缓存里配对不到的副字幕静默清掉）
+                    const _clearDetect = !app._nextEpFill;
+                    const _subsChanged = !!(s1 || s2 || s3) && [ [s1, 0], [s2, 1], [s3, 2] ].some(function(pr) {
+                        if (pr[0] && pr[0] !== _slotU(pr[1])) return true;
+                        return !!(_clearDetect && !pr[0] && _slotU(pr[1]));
+                    });
                     try { _fetchedSubs = await this._fetchSubsIfMissing(cached, s1, s2, s3, _seq, _subsChanged); } catch(eSub) {}
                     if (state._audioLoadSeq !== _seq) return; // 补拉等待期间用户又加载了别的——本任务作废
+                    // V145(审2): 换源拉取成功——重读缓存条目把【实际生效】的槽位 URL 回填输入框+INPUTS（中段
+                    // 已把缓存旧 URL 写回输入框/INPUTS，而 applyResults 只写 IDB 不回填；不回填则下次加载检测
+                    // 「输入框(旧)≠缓存(新)」又 force 重拉旧字幕，把新字幕静默顶回老版本）；失败——明确提示
+                    // +保留用户刚填的新链接（原静默 false 且输入框已被旧 URL 覆写，新链接无痕丢失）
+                    if (_subsChanged) {
+                        if (_fetchedSubs) {
+                            try {
+                                const _c2 = await idbCache.get(projectId);
+                                if (state._audioLoadSeq !== _seq) return;
+                                if (_c2 && _c2.audioBlob) {
+                                    const _sr2 = function(i2) { try { return (((_c2.srts || [])[i2] || {}).url || ''); } catch(eU2) { return ''; } };
+                                    document.getElementById('url-srt-1').value = _dispUC(_sr2(0));
+                                    document.getElementById('url-srt-2').value = _dispUC(_sr2(1));
+                                    document.getElementById('url-srt-3').value = _dispUC(_sr2(2));
+                                    this.saveInput();
+                                }
+                            } catch(eUw3) {}
+                        } else {
+                            try {
+                                document.getElementById('url-srt-1').value = _dispUC(s1);
+                                document.getElementById('url-srt-2').value = _dispUC(s2);
+                                document.getElementById('url-srt-3').value = _dispUC(s3);
+                                this.saveInput();
+                            } catch(eUw4) {}
+                            ui.toast('⚠️ 新字幕链接本次未拉成（离线/超时/链接无效）——已保留你填的新链接，联网后再点一次「🚀 极速加载」即重试；本次先用缓存字幕');
+                        }
+                    }
                 }
                 // V119(根因1): 同 cacheUI.load——缓存命中 segments 为空时（无字幕/下载失败/解析空/V117
                 // 残缺）智能断句兜底并回写缓存，不再撞「请先加载内容」；localModified 空备份场景同样覆盖
@@ -7325,6 +7438,7 @@ const app = {
                     if (state._audioLoadSeq !== _seq) return; // 兜底断句期间被新加载取代——本任务作废
                 }
                 _committed = true; // V137(用户Bug2): 提交点——缓存命中分支已全部落位，收尾异常不再误报失败回滚（_loadedAudioUrl 已提前到 SESSION 同步块提交）
+                try { state._pendingLocalSub = false; } catch(ePls3) {} // V145(审4d): 加载已提交——导入保护标记消费完毕
                 try { engine._fullResetForNewAudio(); } catch(eFp) {} // V115(一): 换音频——磨耳朵断点内存清零后按新音频 lib_meta 恢复（跨会话续播）
                 // V79: 重置会话统计（新音频开始，重新计次播放）
                 _sessionCounted = false; _sessionSec = 0;
@@ -7464,6 +7578,7 @@ const app = {
             previewMode.loadFromStorage(); previewMode.updateBadge();
             state._loadedAudioUrl = mp3; // V81: 网络加载成功，记录用于统计
             _committed = true; // V137(用户Bug2): 提交点——网络分支已全部落位，收尾异常不再误报失败回滚
+            try { state._pendingLocalSub = false; } catch(ePls4) {} // V145(审4d): 加载已提交——导入保护标记消费完毕
             try { engine._fullResetForNewAudio(); } catch(eFp) {} // V115(一): 换音频——磨耳朵断点内存清零后按新音频 lib_meta 恢复（跨会话续播）
             // V79: 重置会话统计（新音频开始，重新计次播放）
             _sessionCounted = false; _sessionSec = 0;
@@ -7698,12 +7813,7 @@ const app = {
             }
             p.segments = segs;
             try { if (this._cacheSyncTimer) { clearTimeout(this._cacheSyncTimer); this._cacheSyncTimer = null; } } catch(eT) {} // V138(主诉2): 清编辑页挂着的 1.5s 防抖回写，防 put 后又被旧 segments 三度覆盖
-            try {
-                // V138(主诉2·根修): 写回前把 audioBlob 重打包为脱离 IDB 磁盘句柄的独立 Blob——新记录落的是
-                // 全新序列化数据，后续 get 拿到干净句柄；读取失败（原句柄已坏）时保留原样照旧 put 不阻断
-                const ab = await p.audioBlob.arrayBuffer();
-                p.audioBlob = new Blob([ab], { type: inferAudioMime(p.name || p.audioUrl || '', p.audioBlob.type) });
-            } catch(eBlob) { console.warn('refreshSubs: audioBlob 重打包失败（保留原句柄）:', eBlob); }
+            await this._repackBlob(p); // V138(主诉2·根修): 写回前把 audioBlob 重打包为脱离 IDB 磁盘句柄的独立 Blob——新记录落的是全新序列化数据，后续 get 拿到干净句柄；读取失败（原句柄已坏）时保留原样照旧 put 不阻断（V145(审5): 抽成 _repackBlob helper 统一复用）
             try {
                 await idbCache.put(p);
             } catch(ePut) { console.warn('刷新字幕缓存写入失败:', ePut); ui.toast('❌ 缓存写入失败，字幕未替换（工程未受影响）'); return; }
@@ -7768,10 +7878,7 @@ const app = {
                 });
             }
             p.segments = segs;
-            try {
-                const ab = await p.audioBlob.arrayBuffer();
-                p.audioBlob = new Blob([ab], { type: inferAudioMime(p.name || p.audioUrl || '', p.audioBlob.type) });
-            } catch(eBlob) { console.warn('缓存级刷新: audioBlob 重打包失败（保留原句柄）:', eBlob); }
+            await this._repackBlob(p); // V138(主诉2·根修) 同款重打包（V145(审5): 抽成 _repackBlob helper 统一复用）
             try {
                 await idbCache.put(p);
             } catch(ePut) { console.warn('缓存级刷新字幕回写失败:', ePut); ui.toast('❌ 缓存写入失败，字幕未替换'); return; }
@@ -7999,12 +8106,21 @@ const app = {
                 try {
                     const fresh = await idbCache.get(cid);
                     if (fresh && fresh.audioBlob) {
+                        // V145(审4c): force（明确换源）且该槽位输入为空=用户明确移除该副字幕——槽位置 null。
+                        // 原 `(fresh.srts && fresh.srts[i]) || null` 会把已删的旧副字幕 URL+text 原样保留，
+                        // fresh.srts 与 fresh.segments（已无 text2/text3）脱节，下次加载还会把旧链接填回输入框
+                        const _slotN = function(i2, rT, u2) {
+                            if (rT) return { url: u2, text: rT, size: rT.length };
+                            if (force && !u2) return null;
+                            return (fresh.srts && fresh.srts[i2]) || null;
+                        };
                         fresh.srts = [
-                            r1 ? { url: s1, text: r1, size: r1.length } : (fresh.srts && fresh.srts[0]) || null,
-                            r2u ? { url: s2, text: r2u, size: r2u.length } : (fresh.srts && fresh.srts[1]) || null,
-                            r3u ? { url: s3, text: r3u, size: r3u.length } : (fresh.srts && fresh.srts[2]) || null
+                            _slotN(0, r1, s1),
+                            _slotN(1, r2u, s2),
+                            _slotN(2, r3u, s3)
                         ];
                         fresh.segments = newSegs;
+                        await this._repackBlob(fresh); // V145(审5): 重打包再 put（同 _syncCacheSegments）
                         await idbCache.put(fresh);
                     }
                 } catch(eC) { console.warn('补拉字幕回写缓存失败:', eC); }
@@ -8063,6 +8179,7 @@ const app = {
                     const fresh = await idbCache.get(cachedRec.id);
                     if (fresh && (!Array.isArray(fresh.segments) || !fresh.segments.length)) {
                         fresh.segments = newSegs;
+                        await this._repackBlob(fresh); // V145(审5): 重打包再 put（同 _syncCacheSegments）
                         await idbCache.put(fresh);
                     }
                 }
@@ -8072,6 +8189,7 @@ const app = {
     },
     // 换字幕后统一落点：重映射 starred/done → 替换 segments → 全量刷新 + 回写缓存
     _applyNewSegments(newSegs, okMsg, opts) {
+        try { state._pendingLocalSub = false; } catch(ePls) {} // V145(审4d): 段落整体替换的统一收口——导入/刷新/补拉换字幕后，导入保护标记随之作废（importSub(k=0) 在调用之后再置位）
         const old = state.segments;
         const remap = function(idx) {
             const seg = old[idx];
@@ -9050,6 +9168,18 @@ const app = {
             this._syncCacheSegments();
         }, delay || 1500);
     },
+    // V145(审5): V138 的「写回前把 IDB 磁盘句柄 Blob 重打包为独立内存 Blob」抽成通用 helper——
+    // _syncCacheSegments/_fetchSubsIfMissing/_ensureCacheSegments/refreshSubs/_refreshSubsToCache 统一复用：
+    // 从 IDB 读出的 audioBlob 句柄原样 put 回同一主键，Safari/WebKit 上存在句柄换装窗口
+    // （NotReadableError/UnknownError），紧接着的读取（prepareAudioFromBlob 的 arrayBuffer）正撞上即
+    // 误报「加载失败」回滚刚成功的工程。重打包后 put 落的是全新序列化数据；原句柄已坏读不出来时
+    // 保留原样照旧 put 不阻断。
+    async _repackBlob(rec) {
+        try {
+            const ab = await rec.audioBlob.arrayBuffer();
+            rec.audioBlob = new Blob([ab], { type: inferAudioMime(rec.name || rec.audioUrl || '', rec.audioBlob.type) });
+        } catch(eBlob) { console.warn('audioBlob 重打包失败（保留原句柄）:', eBlob); }
+    },
     async _syncCacheSegments() {
         if (!idbCache.isAvailable()) return;
         // 关键保护1：加载开始时 state.segments 会被清空为 []，此时绝不能写回缓存
@@ -9085,6 +9215,7 @@ const app = {
                 const cachedHasText = Array.isArray(cached.segments) && cached.segments.some(g => !isBlankSeg(g));
                 if (memBlank && cachedHasText) { console.warn('跳过缓存回写：内存字幕为空而缓存已有字幕（后台补拉结果保护）'); return; }
                 cached.segments = state.segments;
+                await this._repackBlob(cached); // V145(审5): 重打包再 put——防 Safari/WebKit 句柄引用式回写同键的换装窗口（V144 的 U0 入口 flush 让「写完立刻读」更频繁，此处必须同口径防护）
                 await idbCache.put(cached);
                 // V115.2(审查4中): 字幕已落缓存——复制AI的 _copySubCache 同步失效（旧字幕不再被命中，双保险之二；键口径同为 fixUrl 后的 mp3）
                 try { if (typeof vocabBook !== 'undefined' && vocabBook._copySubCache) vocabBook._copySubCache.delete(mp3); } catch(eCs) {}
@@ -9092,7 +9223,7 @@ const app = {
         } catch(e) { console.warn('缓存 segments 同步失败:', e); }
     },
     restoreProgress() {
-        const d = localStorage.getItem(CONST.STORAGE), i = parseInt(localStorage.getItem(CONST.INDEX) || 0);
+        const d = localStorage.getItem(CONST.STORAGE), i = parseInt(localStorage.getItem(CONST.INDEX) || 0) || 0; // V145(审9): 存储混入非数字串时 parseInt 得 NaN——Math.min(Math.max(0,NaN),…)=NaN 句号悬空（ui.init 早已双 ||0，此处对齐）
         if (!d) return;
         const _rpParsed = safeParse(d, []); // V136(低危1): STORAGE 为 "null" 时 safeParse 返回 null——补 Array.isArray 校验（对齐 ui.init 的 V123 口径），防下方 .length 抛 TypeError 崩掉恢复
         state.segments = Array.isArray(_rpParsed) ? _rpParsed : [];
@@ -9387,7 +9518,8 @@ const app = {
         // 表象「下载很慢/下不完」——用户实测下载变慢的代码侧成因之一），手动连点「⏭ 加载下一集」
         // 也防不住。await 让锁真正覆盖整个加载周期，_maybeAutoNextEpisode 的 _loadingNextEp 检查
         // 才挡得住重入（期间旧集照常播，下载就绪后照常换轨，语义不变）。
-        try { await this.loadFromUrl({ keepPlaying: _autoNext, backupInputs: { urlInputs: _prevUrlInputs, lsInputs: _prevLsInputs } }); } catch(eL) { ui.toast('加载失败：' + (eL.message || eL)); }
+        app._nextEpFill = true; // V145(审4c): 本轮输入框由「⏭/磨耳朵下一集」自动配对改写——空槽位不算用户手动清除（loadFromUrl/cacheUI.load 的清空槽位换源检测据此关闭，防配对缺失静默清掉缓存里配对不到的副字幕）
+        try { await this.loadFromUrl({ keepPlaying: _autoNext, backupInputs: { urlInputs: _prevUrlInputs, lsInputs: _prevLsInputs } }); } catch(eL) { ui.toast('加载失败：' + (eL.message || eL)); } finally { app._nextEpFill = false; }
     },
     // ============================================================
     //  V133(用户Bug2b): 磨耳朵自动连播——播完当前集自动加载下一集继续。
@@ -9462,9 +9594,9 @@ const app = {
     },
     exportProject() {
         const inputs = safeParse(localStorage.getItem(CONST.INPUTS), {});
-        const data = { version: 144, segments: state.segments, idx: state.currIndex, inputs: inputs }; // V144: 143→144（缓存加载丢本地新字幕/换字幕源被静默忽略/0.3s 浮点边界误拦等八修）
+        const data = { version: 145, segments: state.segments, idx: state.currIndex, inputs: inputs }; // V145: 144→145（外部审查 9 项：SW 语法致命伤/换源 URL 回写/输入框归属/清空副轨/导入保护/Blob 重打包复用/日期区间交换/定时关串烧/微调条旧值回顶/proofIdx·INDEX 兜底）
         const b = new Blob([JSON.stringify(data, null, 2)]);
-        const a = document.createElement('a'); const _url = URL.createObjectURL(b); a.href=_url; a.download='shadow_v144.json'; // V144: 下载名随版本
+        const a = document.createElement('a'); const _url = URL.createObjectURL(b); a.href=_url; a.download='shadow_v145.json'; // V145: 下载名随版本
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => { try { URL.revokeObjectURL(_url); } catch(e) {} }, 1000); // 回收 objectURL 防内存泄漏
     },
@@ -9503,7 +9635,7 @@ const app = {
                 'shadow_v133_auto_resume', 'shadow_v133_full_next', 'shadow_v133_call_resume', // V133(用户Bug1/2): 启动自动恢复/磨耳朵自动下一集/打断自动续播（均默认开）
                 'shadow_v140_ed_autolisten' // V140: 编辑页滚轮改完自动试听开关（默认开，'0'=关）
             ];
-            var data = { type: 'shadow_full_backup', version: 144, exportedAt: new Date().toISOString(), items: {} }; // V144: 143→144（无新增 localStorage 键，keys 集合不变）
+            var data = { type: 'shadow_full_backup', version: 145, exportedAt: new Date().toISOString(), items: {} }; // V145: 144→145（无新增 localStorage 键——_pendingLocalSub/_nextEpFill 均为纯内存瞬态标记）
             keys.forEach(function(k) {
                 try {
                     var v = localStorage.getItem(k);
@@ -9753,8 +9885,9 @@ const app = {
                                     bd2.forEach(function(x) { uni.add(x); });
                                     m[k] = Array.from(uni).sort(function(x, y) { return x - y; });
                                 }
-                            } else if (k === 'proofIdx') { // V144(审4): 上次校对句取更靠后（有效非负才比；-1/缺失不参与）
+                            } else if (k === 'proofIdx') { // V144(审4): 上次校对句取更靠后（有效非负才比；-1/缺失不参与）；V145(审9): Number(null)/Number('')==0——异常备份 proofIdx 为 null/空串时曾被当 0 参与比较，把本地 -1（从未校对）覆写成 0（进编辑页误定位第 1 句）——先排除 null/空串/undefined
                                 var bpi = Number(b[k]), lpi = Number(m[k]);
+                                if (b[k] === null || b[k] === '' || b[k] === undefined || !isFinite(bpi)) bpi = NaN;
                                 if (isFinite(bpi) && bpi >= 0 && (!isFinite(lpi) || lpi < 0 || bpi > lpi)) m[k] = bpi;
                             } else if (!(k in m)) { m[k] = b[k]; } // 补缺
                         });
@@ -9849,6 +9982,7 @@ const app = {
                 if (isFinite(parseFloat(s._oe))) o._oe = parseFloat(s._oe);
                 return o;
             });
+            try { state._pendingLocalSub = false; } catch(ePls5) {} // V145(审4d): 工程导入整体替换段落——导入保护标记作废
             this._edHist = []; try { this._edSyncUndoBtns(); } catch(eH) {} // V113(需求6): 换工程——撤销栈清空（旧工程的快照不再有意义）
             // V84.1r2: 隔离旧音频——导入工程只换字幕，旧音频不清会"新字幕配旧音频"、统计错记旧音频名下（沿用 V78 restoreBackup 清空模式）
             try { engine.stopAll(); } catch(eStop) {}
@@ -9935,6 +10069,7 @@ const app = {
                 state._revealIdx = -1; // V102(外审一5): 换主字幕=新时间轴——“临时看/藏一句”的句号作废
                 previewMode.previewDone = false;
                 this._applyNewSegments(n, '已导入主字幕，重点句/已练熟按时间就近映射（超 1.5s 丢弃）');
+                state._pendingLocalSub = true; // V145(审4d): 导入后未加载音频前（SESSION 不一定是本条目/为空），cacheUI.load/loadFromUrl 用缓存字幕静默顶掉之前会先弹「📝 用本地修改 / 💾 用缓存版本」（_applyNewSegments 开头清过，这里再置位；纯内存瞬态标记，不进任何持久化）
                 // V131(审·低): _applyNewSegments 末尾已统一 renderEditor/save/updatePractice——
                 // 原尾部再无条件 renderEditor 一次，大字幕文件连绘两遍列表；此处不再补绘
             } else {
@@ -12935,7 +13070,7 @@ const vocabBook = {
     exportJSON() {
         const list = this.list();
         if (!list.length) return ui.toast('生词本是空的，没有可导出');
-        const data = { type: 'shadow_vocab_backup', version: 144, exportedAt: new Date().toISOString(), vocab: list }; // V144: 143→144（随主版本）
+        const data = { type: 'shadow_vocab_backup', version: 145, exportedAt: new Date().toISOString(), vocab: list }; // V145: 144→145（随主版本）
         try {
             this._download([JSON.stringify(data, null, 2)], 'application/json;charset=utf-8',
                 this._exportBaseName() + '.json', '✅ 已导出生词本 JSON（' + list.length + ' 词，另一台设备「📥 导入/更新」可导入）'); // V132(审·低2b): V112 按钮已改名「📥 导入/更新」，文案同步
@@ -16943,7 +17078,7 @@ function doShareRange(s, e, showBar, weekExtra) {
     const dates = [];
     const d0 = new Date(s + 'T00:00:00'), d1 = new Date(e + 'T00:00:00');
     if (isNaN(d0.getTime()) || isNaN(d1.getTime())) return ui.toast('日期格式错误');
-    if (d0 > d1) { const t = d0; d0.setTime(d1.getTime()); d1.setTime(t.getTime()); }
+    if (d0 > d1) { const t = d0.getTime(); d0.setTime(d1.getTime()); d1.setTime(t); } // V145(审6): 原把 Date 对象引用当数值拷贝——d0.setTime 后 t（同一对象）已等于 d1，第二次交换空转，倒序选日期时 d0/d1 都停在较早那天，区间统计/导出只剩 1 天
     const cur = new Date(d0);
     while (cur <= d1) {
         dates.push(cur.getFullYear() + '-' + String(cur.getMonth()+1).padStart(2,'0') + '-' + String(cur.getDate()).padStart(2,'0'));
@@ -17312,7 +17447,7 @@ function loadFilesForDateRange() {
     if (!s || !e) return ui.toast('请选择起止日期');
     _peRange = { start: s, end: e };
     const d0 = new Date(s + 'T00:00:00'), d1 = new Date(e + 'T00:00:00');
-    if (d0 > d1) { const t = d0; d0.setTime(d1.getTime()); d1.setTime(t.getTime()); }
+    if (d0 > d1) { const t = d0.getTime(); d0.setTime(d1.getTime()); d1.setTime(t); } // V145(审6): 原把 Date 对象引用当数值拷贝——d0.setTime 后 t（同一对象）已等于 d1，第二次交换空转，倒序选日期时 d0/d1 都停在较早那天，区间统计/导出只剩 1 天
     const dates = [];
     const cur = new Date(d0);
     while (cur <= d1) {
