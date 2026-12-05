@@ -1,4 +1,18 @@
-// Shadow Reading Pro V145 Service Worker
+// Shadow Reading Pro V146 Service Worker
+// V146: No SW logic change - cache-name-only bump to force refresh (all V146 fixes live in index.html:
+//       updateSeg now syncs the focused row's start/end input value immediately after a successful time write,
+//       before its internal _edTuneRefresh/_edSyncOvlAround could run _edFlushFocusInput and re-submit the stale
+//       focused value over the just-written wheel/reset value; cacheUI.load only detects a "changed subtitle
+//       source" when at least one subtitle URL is non-empty (all-empty boxes + matching audio URL no longer
+//       trigger a bogus force-fetch failure toast nor blank the backfilled URLs); a force-refetch that fails on
+//       a secondary subtitle lane now keeps the NEW url as a {url,text:null} placeholder slot (V118 convention)
+//       instead of silently restoring the old slot whose URL would then overwrite the user's new link, with a
+//       toast naming the failed lane; the next-episode auto-fill flag is passed explicitly via
+//       loadFromUrl(opts).nextEpFill instead of the app._nextEpFill global (which stayed true across every await
+//       of the episode download and could be misread by a concurrent manual load); _showRestoreChoice escapes
+//       data.exportedAt; the full-backup proofIdx merge type-checks both sides; the pending-local-subtitle flag
+//       is snapshot/restored by the two restoreBackup rollbacks; doShareRange builds its image label from the
+//       sorted date list.)
 // V145: Syntax fix + cache-name-only bump. The V142 note block below had one line missing its leading "//"
 //       (" (all V142 fixes live in index.html:") - a hard SyntaxError that made the whole file unparseable, so
 //       the V144 SW never installed (register() failed, silently caught) and offline users stayed on the old
@@ -380,7 +394,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v145_offline_v68'; // V145: cache-name-only bump to force refresh (all V145 fixes live in index.html, see header)
+var CACHE_NAME = 'shadow_v146_offline_v69'; // V146: cache-name-only bump to force refresh (all V146 fixes live in index.html, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
