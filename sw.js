@@ -1,13 +1,37 @@
-// Shadow Reading Pro V150 Service Worker
-// V150: No SW logic change - cache-name-only bump to force refresh (all V150 features live in index.html:
-//       the offline-cache tab's FILE LIST is now collapsible - a "Fold list" button at the end of the
-//       stats bar hides the search/sort row, the cached-file list and the notes block in one go
-//       (persisted in localStorage key shadow_v149_cache_folded, carried by the full backup), then
-//       auto-scrolls to the first subtitle row of the currently loaded project (expanding its V148 fold
-//       group first; scrolls to the sticky group header on >50-row projects so the header does not
-//       cover row 1); expanding brings everything back with the list DOM intact (no getAll re-fetch);
-//       entering select-delete mode, an empty cache or an IndexedDB-unavailable error auto-expands;
-//       the button updates in place so the running refresh-all stop button is not disturbed.)
+// Shadow Reading Pro V152 Service Worker
+// V152: No SW logic change - cache-name-only bump to force refresh (all V152 changes live in index.html:
+//       the bilingual subtitle naming .chs&eng / .chseng is now recognized everywhere subtitles are paired
+//       with audio by basename - refresh-all probing, batch caching, directory-browser file selection,
+//       next-episode auto pairing, both directory-memory rescue paths and smart-paste link assignment all
+//       route it to subtitle slot 2 (the bilingual lane, priority .engchs first, then .chs&eng, .chseng);
+//       plus the eleventh review fixes: a re-entry guard so double-clicking the refresh-all button cannot
+//       stack two confirm dialogs, the cache-list render error branch auto-expands the folded list so the
+//       error text stays visible, the refresh paths clear the editor undo stack when a new timeline
+//       replaces the old one (star/vocab timestamps were already remapped - undoing back to the old axis
+//       would misalign them; explicit subtitle import stays undoable), select-delete is blocked while a
+//       refresh is running (its toolbar would cover the stop button), and the directory-index prefix
+//       comparison decodes both pathnames first so a '+' in the directory path no longer defeats the
+//       index speedup.)
+// V151: No SW logic change - cache-name-only bump to force refresh (all V151 fixes live in index.html,
+//       tenth external review: _refreshOneSubs no longer reports "nochange" when a network failure was
+//       masked by keeping the old subtitle text, so the 3-strike network fuse actually trips; the
+//       active-project check is re-read AFTER the IndexedDB writeback so a mid-await audio switch
+//       cannot splice the old project's subtitles into the newly loaded one; _edTuneRefresh gains a
+//       hidden-row guard and edUndo expands the restored selection's fold group first, so an undo into
+//       a folded group can no longer leave an orphaned tune bar; the per-URL retry loop no longer
+//       sleeps 450ms after its final attempt; and the directory-index parser excludes same-prefix
+//       subdirectory links. This header also corrects the V150 note below, which had been written
+//       with V149's feature description by mistake.)
+// V150 (corrected in V151): No SW logic change - cache-name-only bump to force refresh (all V150
+//       features live in index.html: the ninth external review fixes - a cheap idbCache.has()
+//       liveness recheck before the refresh-all writeback so a concurrently deleted entry is not
+//       resurrected, clearAll() also invalidates the in-flight refresh batch, folding a group that
+//       contains the selected row now hides the tune bar, a stopOn404 fetch option skips the public
+//       CORS proxies once the origin clearly answers 404/410, the stop-button done-counter fix, and
+//       the undo-scroll and filename-parsing edge cases - plus the subtitle refresh speed pack: a
+//       per-directory index lookup that probes only files that really exist, the 404 proxy
+//       short-circuit, and a silent keep-alive audio with ref-counting so fetching continues while
+//       the page is locked/backgrounded.)
 // V148: No SW logic change - cache-name-only bump to force refresh (all V148 features live in index.html:
 //       a "Refresh all subtitles" button on the cache tab re-downloads every cached entry's subtitles in
 //       one go - lanes with a stored URL are re-fetched for fresh content, missing lanes are probed by the
@@ -426,7 +450,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v150_offline_v72'; // V150: cache-name-only bump to force refresh (all V150 features live in index.html, see header)
+var CACHE_NAME = 'shadow_v152_offline_v72'; // V152: cache-name-only bump to force refresh (all V152 changes live in index.html, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
