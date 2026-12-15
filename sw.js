@@ -1,5 +1,5 @@
-// Shadow Reading Pro V149 Service Worker
-// V149: No SW logic change - cache-name-only bump to force refresh (all V149 features live in index.html:
+// Shadow Reading Pro V150 Service Worker
+// V150: No SW logic change - cache-name-only bump to force refresh (all V150 features live in index.html:
 //       the offline-cache tab's FILE LIST is now collapsible - a "Fold list" button at the end of the
 //       stats bar hides the search/sort row, the cached-file list and the notes block in one go
 //       (persisted in localStorage key shadow_v149_cache_folded, carried by the full backup), then
@@ -426,7 +426,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v149_offline_v72'; // V149: cache-name-only bump to force refresh (all V149 features live in index.html, see header)
+var CACHE_NAME = 'shadow_v150_offline_v72'; // V150: cache-name-only bump to force refresh (all V150 features live in index.html, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
