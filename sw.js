@@ -1,4 +1,13 @@
-// Shadow Reading Pro V148 Service Worker
+// Shadow Reading Pro V149 Service Worker
+// V149: No SW logic change - cache-name-only bump to force refresh (all V149 features live in index.html:
+//       the offline-cache tab's FILE LIST is now collapsible - a "Fold list" button at the end of the
+//       stats bar hides the search/sort row, the cached-file list and the notes block in one go
+//       (persisted in localStorage key shadow_v149_cache_folded, carried by the full backup), then
+//       auto-scrolls to the first subtitle row of the currently loaded project (expanding its V148 fold
+//       group first; scrolls to the sticky group header on >50-row projects so the header does not
+//       cover row 1); expanding brings everything back with the list DOM intact (no getAll re-fetch);
+//       entering select-delete mode, an empty cache or an IndexedDB-unavailable error auto-expands;
+//       the button updates in place so the running refresh-all stop button is not disturbed.)
 // V148: No SW logic change - cache-name-only bump to force refresh (all V148 features live in index.html:
 //       a "Refresh all subtitles" button on the cache tab re-downloads every cached entry's subtitles in
 //       one go - lanes with a stored URL are re-fetched for fresh content, missing lanes are probed by the
@@ -417,7 +426,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v148_offline_v71'; // V148: cache-name-only bump to force refresh (all V148 features live in index.html, see header)
+var CACHE_NAME = 'shadow_v149_offline_v72'; // V149: cache-name-only bump to force refresh (all V149 features live in index.html, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
