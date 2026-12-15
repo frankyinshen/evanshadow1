@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<!-- V150 | build:20261216 | 第九份外部审查（对 V149 的代码核验）5 项全采纳 + 用户两问落地。审1·中危·数据复活竞态：「🔄 一键刷新所有字幕」运行期间点「✕ 删除/🗑 清空全部/☑ 选择删除」，在途 _refreshOneSubs 完成网络拉取后不检查条目存活性直接 put——刚删的几十 MB 缓存被整条写回复活（清空全部时批处理也不中止）；修法=回写前（重打包前，还能省掉已删条目的 arrayBuffer 拷贝）用新增 idbCache.has()（count(键) 只数键不读 Blob 的廉价活性检查，出错按已删跳过——宁可少更新一条，不可复活已删条目）重查一次，已删返回 skip 不落盘；clearAll 确认清空时顺带作废进行中的刷新批（_subAllToken++ + _subAllAC.abort，对齐再点停止口径；remove/selDel 不必中止——活性守卫已覆盖）。审2·中危·UI 孤儿元素：选中句展开微调条后折叠其所在分组（组头单折/📁 折叠全部/📍 仅当前组三路都经 _edFoldApply），#ed-tune-bar 是 #ed-row-i 的兄弟节点（不在行内、id 不匹配 ed-row-*）——行隐藏了条子还以 display:block 孤悬在折叠组头下方（试听中还会继续出声）；修法=_edFoldApply 折叠分支末尾检测 _edSelIdx 落在本组即 _edBarHide() 幂等收口（清选中/停试听/挪回 body 停车位），展开分支无需处理（条子在场本就 display:block，行恢复可见后跟随显示）。审3·中低·放大器：_refreshOneSubs 对缺失槽位盲探（.eng/裸主名/.engchs/.chs × .srt→.ass→.lrc），每个不存在的后缀都在直连 404 后继续空发给 2 个公共 CORS 代理（每探测=3 次请求；33 条目×2 空槽×3 后缀×2 代理≈400 次必 404 代理请求，极易 429 限流/15s 超时成片拖慢——这正是用户「字幕文件都很小却刷了好几分钟」的主因）；修法=fetchCommon 新增 opts.stopOn404：直连拿到明确 404/410（源站可达+CORS 正常+文件确实不存在；被 CORS 拦是 offline 不是 http404 不受影响，文件可能其实存在仍走代理链）标记 dead404 短路代理循环直接抛 http404/410（.reason 供上层立即放弃重试），_refreshOneSubs 全部拉取与 _batchCacheOne 字幕拉取传 true，音频下载/其它调用维持原候选链。审4·低·计数差一：循环体 st2.done++ 写在 stopped 判断之前——运行中点「⏹ 停止刷新」的那条未完成也计数，「剩余 N 个未刷新」少报 1（停在最后一条误报剩余 0）；修法=先判 stopped 再计数。审5·低·两处边界：①edUndo 尾部 scrollIntoView 前未 _edFoldEnsure(fi)——display:none 的行滚动无效，先展开再滚；②_refreshOneSubs 拆目录/主名未先剥 #hash/?query（查询串含 / 或 hash 含 . 会切错位置）——与 idbCache.extractFilename 的 split('?')[0].split('#')[0] 口径对齐。用户问1·离线下载引擎对照《离线批量下载引擎-技术总结》核验结论：V117 已按同文档十条军规重构（空闲看门狗 20s 续期+15min 总上限/流式 getReader→Blob/军规5 重试分类 .reason/大文件>15MB 互斥+大小表预判+动态登记/双层进度 400ms 节流/仅 slow-2g·2g·saveData 降并发/静音保活锁屏不断/批次代数 token/游标+完成回调链并发），V149 逐条复查无回归；军规7（SW 键集合 postMessage）不适用——本应用音频播放走 IndexedDB+blob URL 不经 SW；军规9（播放让路）不适用——先下完整 Blob 再播本地，无带宽争抢；军规8 已由 net.fixUrl 统一存储键口径满足。用户问2·一键刷新字幕提速三件套：①目录列表辅助（新增）——条目音频所在目录与服务器浏览器同站（SERVER_BROWSER_BASE_URL 前缀）时每目录拉一次索引 HTML 解析「文件名→URL」表（整批共享、失败负缓存不反复撞、解析 0 文件=JS 渲染页按不可得退回盲探），探测槽位先自校验（列表里能找到本条目自己的音频文件名——防编码/索引结构差异漏配，不过则退回盲探）再按表精准命中：只请求真实存在的文件、命中候选直接用列表 href（编码由 URL 解析器保证）、缺失槽位 0 次请求（原每槽位最多 12 候选×3 请求）；②stopOn404（=审3）砍掉必 404 的代理放大；③刷新期间静音保活（_dlKaStart/_dlKaStop 加引用计数 _dlKaN——字幕刷新与批量缓存同时运行时一方收尾不得停掉另一方还依赖的保活音；同一 🔋 息屏续航开关口径）——锁屏/切后台页面不冻结、刷新照常推进（iOS 无媒体播放的页面锁屏即冻结，fetch 停摆）；应用内切页签本就不影响（单页应用 JS 常驻）。确认弹窗与统计行按钮 title 同步说明提速与后台策略。升版：sw.js CACHE_NAME shadow_v149_offline_v72→shadow_v150_offline_v72（无 SW 逻辑改动，仅强制刷新拿新 HTML）；exportProject version 149→150+下载名 shadow_v150.json；全量备份/生词本 JSON version 150；shadow_v149_cache_folded 键名不变（引入版本命名惯例，改名会丢用户折叠偏好且破坏 V149 并入的全量备份白名单）；<title>/nav-title 统一 V150 -->
 <!-- V149 | build:20261215 | 用户澄清需求落地：离线缓存的「文件列表」本身可折叠——用户原话「我是需要离线缓存的文件列表可以折叠起来，方便我快速到当前加载文件的字幕的第一句」（V148 需求2 的编辑页句子分组折叠面向长字幕列表，本条是缓存页自身的形态需求）。改动五件：①「💾 离线缓存」页签统计行末位新增「📁 收起列表」按钮——搜索/排序行+文件列表+📦 说明整块（新包裹层 #cache-fold-wrap）display:none 一键收起，只留一行统计与既有三钮（🔄 一键刷新所有字幕/🗑 清空全部/☑ 选择删除），下方字幕区瞬间上移；②收起后自动定位到当前加载文件字幕的第 1 句（_scrollToFirstSub：state.segments 非空才滚；V148 分组折叠先 _edFoldEnsure(0) 展开第 1 组——隐藏行 scrollIntoView 无效；>50 句工程滚粘性组头 #ed-fold-0——sticky 吸顶才不会盖住首行，≤50 句滚 #ed-row-0；没加载过工程则原地不动）；③折叠态持久化 localStorage shadow_v149_cache_folded（'1'=收起/缺省=展开，并入全量备份 keys；切页签/重开页面保持）——展开原样回来（列表 DOM 一直保留在包裹层里不销毁，render 照常重绘、不重拉 getAll、折叠期间的滚动位置不丢）；④按钮就地更新（toggleFold 只动包裹层 display + btn.outerHTML 换标签配色——收起态渲染成绿色「📂 展开列表（N 个文件）」原位显眼，不重渲整条统计行防打扰运行中的「⏹ 停止刷新」红钮就地进度与选择模式顶栏；N 取 render 记录的 _lastCount 不重拉库）；⑤三个「列表必须可见」场景自动展开（_autoUnfold 清键+applyFold）：进「☑ 选择删除」（要点行勾选，折叠着看不见行）、缓存清空后（📭 暂无缓存——无物可折，搜索框/说明恢复可见）、IndexedDB 不可用报错（错误详情与解决方法在包裹层里，折叠着用户看不到）。说明块补一条折叠用法。升版：sw.js CACHE_NAME shadow_v148_offline_v71→shadow_v149_offline_v72（无 SW 逻辑改动，仅强制刷新拿新 HTML）；exportProject version 148→149+下载名 shadow_v149.json；全量备份 version 149（keys 新增 shadow_v149_cache_folded——缓存列表折叠态）；生词本 JSON version 149；<title>/nav-title 统一 V149 -->
 <!-- V148 | build:20261215 | 用户需求 2 项落地。需求1·缓存页「🔄 一键刷新所有字幕」——用户场景：同主名字幕文件随时间逐步上传（先 .srt/.eng.srt 英文、后 .engchs.srt 双语、再 .chs.srt 中文），逐条点「↻ 刷新字幕」太繁琐。app.refreshAllSubs() 整库串行刷新（统计行按钮：空闲蓝色「🔄 一键刷新所有字幕」/运行中红色「⏹ 停止刷新（n/N）」就地进度，cacheUI.render 重绘按 _subAll 状态渲染同款按钮双保险；确认弹窗说明配对规则与重映射口径；navigator.onLine===false 直接拒）：每条目 idbCache.get 现读现用（getAll 只数数列队，防长跑期间他路写库被旧快照顶掉）——①槽位已有 URL→按原链接重拉最新内容；②槽位无 URL→按同目录同主名规则探测 dirU+rawBase+后缀 × .srt→.ass→.lrc（与 _batchCacheOne/selectFile/目录记忆救回同一配对口径：槽1 .eng 优先裸主名兜底、槽2 .engchs、槽3 .chs；rawBase 取音频 URL 原编码末段防 decode/re-encode 乱码）——「音频先缓存、双语/中文字幕后上传」的条目自动补齐；③拉取走军规5 分类（网络级/5xx/429 退避 1 次重试，4xx/html/empty 死链立即放弃，stopped 即止），失败保留旧槽位原样（有文本保文本、占位 {url,text:null} 原样——批量场景不做 V138 单条刷新「已删不回魂」清空，网络抖动不丢已缓存字幕；探测未命中不造占位）；网络级失败即停本条后续探测（ctx.netHit）+连续 3 条网络级失败整批熔断；④V99 保护：字幕1 有来源却本轮无可解析文本→本条放弃防字幕2 顶主轨；⑤三轨文本与旧 srts 完全一致且缓存已有句子→跳过回写（nochange）；⑥回写 V138 单次合并口径（活动工程先清挂着的 _cacheSyncTimer+_repackBlob 脱离磁盘句柄+单次 put），活动工程（SESSION 与 _loadedAudioUrl 均指向本条目）经 _applyNewSegments({skipCacheSync:true}) 直接生效、其余经新抽出 helper _subSwapRemap（⭐/练熟勾/预习进度/校对✓/生词时间戳/上次句号 ±1.5s 就近重映射+SESSION 指向未加载的内存工程同步，与单条「↻ 刷新字幕」缓存级分支同一实现）；⑦再点按钮停止（token 作废+AbortController 掐在途请求，对齐 toggleBatchCache 口径）；收尾 cacheUI.render+汇总 toast（更新/无变化/未找到/失败计数+更新条目名前 5+熔断/停止剩余数）。_subSwapRemap 抽取：_refreshSubsToCache 尾部重映射收尾原样搬移为共用方法（返回 {pvStar,dropStar,vocabMoved,sessSynced} 供 toast 拼装），单条刷新改调它——零行为改动、单一实现两路共用。需求2·编辑页分组折叠：>50 句的工程 renderEditor 按 50 句一组插入粘性组头（▸/▾+第 a–b 句+起止时间+✓已校对数+📍当前练习句标记，sticky 吸顶），点组头 edFoldToggle 就地显隐该组行（_edFoldApply 只动 display+箭头不重渲列表——滚动位置/焦点/微调条全保留；行 id/DOM 全保留，微调条/重叠检测/撤销全兼容）；统计行新增「📁 折叠全部/📍 仅当前组/📂 全部展开」三钮（≤50 句 display:none 收起）；句号跳转/搜索定位/📍当前句（edTuneSel 顶部）与连播跟随（_edFlowMark）、进编辑页定位上次校对句（_proofLocate）统一 _edFoldEnsure：目标句所在组被折叠先展开（display:none 行 scrollIntoView 无效/微调条挂不上）；折叠态纯内存 _edFold={key,collapsed:Set}（edFoldKey 换音频即复位，不新增 localStorage 键不进全量备份）。升版：sw.js CACHE_NAME shadow_v147_offline_v70→shadow_v148_offline_v71（无 SW 逻辑改动，仅强制刷新拿新 HTML）；exportProject version 147→148+下载名 shadow_v148.json；全量备份/生词本 JSON version 148；<title>/nav-title 统一 V148 -->
 <!-- V147 | build:20261207 | 第九份外部审查（对已交付 V146 的逐模块核查）4 项发现全部采纳（中危1+中低1+低危2，逐项在代码中核实属实；V146 的 6 项修复与 sw.js 本体核验通过无回归）。中危1·回前台静默续播被拒后抹掉 engine._pausedFrom——锁屏/耳机 ▶ 退化成播单句：磨耳朵（FULL_PLAY）被来电/系统抢占暂停时 _onExternalFullPause 收敛记 _pausedFrom='FULL_PLAY'+_fullPauseBySys=true，切回前台 visibilitychange(visible) 分支置 _fullPauseBySys=false 后调 resumeFullPlay(true) 静默续播，而本函数第 2 行无条件 stopAll()（其内部按 V97 改6 口径清 _pausedFrom=null 并递增 _sysResumeTk），移动浏览器无用户手势上下文以 NotAllowedError 拒 a.play()，catch 里写回 _pausedFrom='FULL_PLAY' 被包在 if(!silent) 内（V125 注释假设「静默路径不经 resumePaused、维持锁屏暂停时写下的值即可」——漏算了 stopAll 已把它清空，自 V115 起潜伏）：屏幕橙色「▶ 继续磨耳朵」还在、内存 _pausedFrom 已是 null，用户随后息屏按锁屏/耳机 ▶（mediaSession play→resumePaused）读到 null 退化成 playOnce 播完当前句即停、断点链失效。修：写回移出 if(!silent)（仅 ui.toast 留在 if 内）——静默与非静默路径都保住「待恢复=FULL_PLAY」（断点 _fullInterrupted/_fullResumeTime 本就不被 stopAll 清、橙色按钮照常；_fullPauseBySys 维持 visibilitychange 置的 false：本次打断的自动续播只试一轮，之后交给 ▶ 手动/V133 续播梯，不反复抢播）。中低2·本地导入主字幕已同步进缓存后重加载同音频仍误弹「💾 检测到本地有修改」：importSub(k=0) 内部 _applyNewSegments→app.save() 约 1.5s 后 _syncCacheSegments 已把新字幕写进音频 A 的 IndexedDB 缓存（或 cacheUI.load 入口 await flush 先落盘），backupSegments 与缓存 segments 完全一致（_localModifiedQ===false），但两处 _pendingLocalSub 析取支（cacheUI.load 的 _pendingSubQ / loadFromUrl 缓存命中分支）只查「标记+备份非空」仍无条件弹三选一——选「取消加载」还会中止本无冲突的加载。修：两处收紧为必须 JSON.stringify(backupSegments)!==JSON.stringify(目标缓存条目 segments) 才问（仅当导入的本地字幕与目标缓存条目内容确实不同；已一致时静默采用缓存版，由后续提交点正常清零标记）。低危3·loadFromUrl 网络分支下载字幕失败时未写 {url,text:null,size:0} 占位槽位：_batchCacheOne(V118)/refreshSubs·_refreshSubsToCache(V138)/_slotN(V146 审3) 均已统一「有 URL 但本次拉取失败」槽位为占位存法，网络分支仍写 tN?{...}:null——「🚀 极速加载」首次联网加载字幕1 拉取失败、字幕2 成功（p2 兜底生成非空 segments）时 srts[0]=null 丢掉字幕1 的 URL：后续加载 _fetchSubsIfMissing 的 slot1Pending 检测（srts[0].url&&!srts[0].text）不成立不自动补拉，切换过输入框后「↻ 刷新字幕」也丢该轨来源。修：三轨统一对齐 _batchCacheOne 口径 tN?{...}:(sN?{url:sN,text:null,size:0}:null)（缓存列表「N 条字幕」只数 s.text 不虚报、输入框回填/slot1Pending/refreshSubs 全按 .url 照常消费）。低危4·生词时间戳有效性校验用全局 isFinite 存在 null 强转误判（isFinite(null)/isFinite('') 把参数强转 0 后返回 true）：previewMode._liveVocabInSentence 的 seg.start-0.5<=null&&null<seg.end 对第 1 句（start=0）恒成立——预习「✅ 我会了」误判还有生词强制保留 ⭐；app._vocabSentIdx 把词误定位到第 1 句（「⭐ 生词句」按钮显隐/批量入 ⭐ 连带）；vocabBook.add 让 time.st=null 过检（isFinite(null)=true）entry.st=null 落库——正是脏词条的入口源头；vocabBook.hearSentence/_hearFallback 的 v.st!=null/==null 守卫挡 null 但漏 ''（''-0.12=0 从音频头播 ~0.2s 空段而不退 TTS）；_llSent 估算两处、7956/8281 重映射自修复（V104 外审8「真没有时间戳一律写入」的既定口径被 null 击穿）、8373 _backfillVocabTr、8439 _restoreShiftSnap、8481 applyShift（null+delta 凭空造值）同样使用全局 isFinite。修：上述 11 处统一改 Number.isFinite（纯收紧——只影响 st/en 非数值的已脏词条：add 源头拦住不入库、消费侧退词面匹配/Level 2/3 TTS 兜底、重映射路径按 V104 口径一律写入自修复；14295 的 isFinite(v.en-v.st) 经减法已数值归一两者等价不动）。升版：sw.js CACHE_NAME shadow_v146_offline_v69→shadow_v147_offline_v70（无 SW 逻辑改动，仅强制刷新拿新 HTML）；exportProject version 146→147+下载名 shadow_v147.json；全量备份/生词本 JSON version 147（无新增 localStorage 键——4 项均为运行态/既有字段加固）；<title>/nav-title 统一 V147 -->
@@ -97,7 +98,7 @@ sw.js 缓存名升 shadow_v94_offline_v14；exportProject/全量备份 version 9
 <!-- V87 | build:20261116 | iOS 划词入本实操修复 + 375px 小屏两行布局收尾：1) 浮条点空修复（本轮唯一实战 Bug）——iPhone 长按划好短语后手指点「＋入生词本」，系统在 touchstart 阶段就收起蓝色选区，selectionchange 的 30ms 检查先于 click 把浮条藏掉/读到空选区，报"没有选中的词"。三件套修法：① #pv-sel-add 容器加 onmousedown preventDefault（桌面按下按钮瞬间不丢划选）；② checkSelBar 把有效选中文本暂存 _pendingSel，空选区时延迟 180ms 再藏浮条（普通点空白取消只慢 0.18s 肉眼无感，窗口内新选区会刷新暂存）；③ addFromSelection 实时选区优先、暂存值兜底，dismissSelBar/hideSelBar/退出预习同步清暂存+定时器。2) 重点句设置行 375px 一线排齐——原 ~368px 超出 351px 内宽，↺ 被挤到第二行；gap 5→4px、连读钮 padding 9→7px、遍数轮新增 #focus-reps-sel 最小宽 44px、速率轮 56→50px、留白轮 76→68px、秒数框 42→38px、↺ 34→32px，总宽压到 ~324px。3) 跟读界面入口行去掉冗余"⭐N 个重点句"提示——红角标已显示数量，352px 比 351px 内宽多 1px 会把速率滚轮挤换行；updateBadge 移除 hint 逻辑与 span 元素。全量备份 version 86→87；sw.js 缓存名升 shadow_v87_offline_v7；版本号统一到 V87 -->
 <!-- V86 | build:20261116 | 外部审查修复 3 Bug + 2 优化 + 双界面布局收尾：Bug:1) iPhone/iPad 长按划选短语解锁——去掉 .pw 的 user-select:none（原触摸设备禁选锁死系统选词手柄；轻点=入生词本 与 长按拖选=浮条入本 互不干扰，onBoxTap 开头已有划选兜底）；2) 连读占用 engine.mode='FOCUS_READ'（原连读期间 mode 为 IDLE——锁屏自动暂停不生效、锁屏/耳机"播放"键误走 playOnce 打断连读变单句；现锁屏暂停开关对连读生效，锁屏播放键恢复当前句后连读链继续；stopAll 自动复位 IDLE 并联动停连读，同 PREVIEW_PLAY 先例）；3) 预习重点句 key 统一过 net.fixUrl——带中文/空格的音频链接"联网首载存未编码 URL、缓存命中回填编码 URL"导致重点句找不到（界面 0 句但数据还在）；loadFromStorage 逐条 fixUrl 比对找回旧记录，saveToStorage 顺手清理同音频旧 key 防双份漂移。优化:4) 连读最后一句播完不再干等留白直接弹"完成"（后面无未练熟句时跳过 setTimeout）；5) engine._playSeq 播放代数——快速连点"下一句/播单句"时旧 play() 晚到 resolve 不再抢注 _pendingPlayCleanup 提前暂停新句（stopAll/playSegment/_playSegmentTimed 三处接入，catch 里非 AbortError 也查代数）。布局:6) 重点句设置合并一行——连读按钮再缩小(文案缩短为"▶ 连读"/"⏹ 停止")与留白同行，去掉"遍数/速率"文字标签(滚轮选项自说明)，秒数输入框仅固定模式显示；7) 跟读界面速率滚轮选项去掉"速率 "前缀+"查看重点句"缩为"⭐ 重点句"+预习提示缩为"⭐N 个重点句"——iPhone 上速率不再被挤换行成"单独角落"，与预习模式真正同行。sw.js v6:8) install 先把旧版本缓存里的页面响应迁移进新缓存再尝试 './'（404 静默）——独立文件名部署(目录无默认首页)时 SW 也能安装成功，升级后断网仍有旧页面兜底；全量备份 version 85→86；版本号统一到 V86 -->
 <!-- V85 | build:20261116 | 跟读/重点句交互升级（预习句首尾微调机制不变）：锁屏重启修复：1) 区间循环/磨耳朵推进句时 app.saveIndex() 轻量持久化 INDEX（原只更新内存，锁屏期间页面被 iOS 回收重载后 restoreProgress 会回退到旧 INDEX——"听到50句回来又从第1句播"的主因）；2) toggleRangeLoop 改"从当前句继续"——currIndex 已在区间内时从该句起播（锁屏暂停→再点循环不再跳回区间第一句），toast 提示；3) 设置新增「锁屏自动暂停」开关（默认关，'shadow_v85_lock_pause'，hidden 且开启时 stopAll——挂机磨耳朵请保持关闭）。跟读界面：4) 速率 6 按钮条改滚轮 select（iOS 弹原生 picker）移到预习模式入口行右侧（省一整行）；5) iPhone/iPad 页码输入框点按即清空+失焦空值还原（Windows 保持原样，_isIOSDevice 含 iPadOS 伪装 Mac 检测）。重点句练习：6) 连读按钮宽度约减 30%；7) 遍数 1/2/3 与速率改滚轮 select；8) 留白设置行——「单句循环跟读留白」升级为「循环跟读留白（单句/连读）」统一控制：固定模式秒数可自定义（0.2~20s，默认 1.5s，'shadow_v85_loop_gap_sec'），连读句间/遍间隔从固定 600ms 改为跟随留白设置（calcLoopGapMs 统一计算，要回 0.6s 把秒数改成 0.6 即可），单句循环最短留白从 1s 放宽到 0.2s；9) ↺ 一键重置（遍数1/速率1.0×/留白固定1.5s，resetFocusSettings）。文案：10) 生词本提示补"长按划选短语"（iOS 划词入口此前不可发现）。全量备份 keys 并入 'shadow_v85_loop_gap_sec'/'shadow_v85_lock_pause'，version 84→85；sw.js 缓存名升 shadow_v85_offline_v5；版本号统一到 V85 -->
-<title>影子跟读 Pro V149</title>
+<title>影子跟读 Pro V150</title>
 <meta name="theme-color" content="#15803D">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -861,7 +862,7 @@ body { font-family: 'Google Sans', Roboto, sans-serif; margin: 0; padding: 0; ba
 <div id="backup-remind-bar" onclick="app._backupRemindGo()"><span id="backup-remind-text"></span><span id="backup-remind-close" onclick="event.stopPropagation(); app._backupRemindSnooze()" title="今天不再提醒">✕</span></div>
 <div class="navbar">
     <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-        <div class="nav-title">🎧 影子跟读 V149</div>
+        <div class="nav-title">🎧 影子跟读 V150</div>
         <button class="nav-help-btn" onclick="helpPage.open()" title="常用功能说明：保存/备份区别 · 完整学习流程 · 生词本 AI 补全闭环 · 字幕编辑技巧 · iPhone/iPad 贴士">❓ 说明</button>
     </div>
     <div class="mode-switch">
@@ -2030,6 +2031,20 @@ const idbCache = {
             } catch(e) { resolve(null); }
         });
     },
+    // V150(审1): 廉价存在性检查——count(键) 只数键不读几十 MB 的 audioBlob（「一键刷新字幕」回写前的
+    // 活性守卫每条都要查一次；用 get(id) 整条读出再丢弃太贵）。出错/不支持一律 false=按已删处理跳过
+    // 回写（方向安全：宁可少更新一条，不可复活已删条目）
+    async has(id) {
+        const store = await this._tx('readonly');
+        if (!store) return false;
+        return new Promise((resolve) => {
+            try {
+                const r = store.count(id);
+                r.onsuccess = () => resolve(!!r.result);
+                r.onerror = () => resolve(false);
+            } catch(e) { resolve(false); }
+        });
+    },
     async delete(id) {
         const store = await this._tx('readwrite');
         if (!store) return;
@@ -2161,7 +2176,7 @@ const cacheUI = {
             statsEl.innerHTML = '<span style="font-size:14px;color:#444;">已缓存 <strong style="color:var(--primary);">' + all.length + '</strong> 个项目，共占用 <strong style="color:var(--primary);">' + idbCache.formatSize(totalSize) + '</strong></span>' +
                 (app._subAll && app._subAll.running // V148(需求1): 运行中渲染为停止钮（进度就地刷新；render 重绘也按 _subAll 状态渲染同款按钮，双保险）
                     ? '<button id="cache-suball-btn" class="btn-mini" style="background:var(--red);margin-left:12px;" onclick="app.refreshAllSubs()">⏹ 停止刷新（' + app._subAll.done + '/' + app._subAll.total + '）</button>'
-                    : '<button id="cache-suball-btn" class="btn-mini" style="background:var(--primary);color:#fff;margin-left:12px;" onclick="app.refreshAllSubs()" title="逐条重新下载全部缓存条目的字幕（走网络）：已有链接的重拉最新内容；缺失槽位按同目录同主名 .srt/.eng.srt/.engchs.srt/.chs.srt（.ass/.lrc 兜底）自动探测补齐——后来才上传的双语/中文字幕自动进对应槽位；⭐/校对✓/生词时间/句号就近重映射">🔄 一键刷新所有字幕</button>') +
+                    : '<button id="cache-suball-btn" class="btn-mini" style="background:var(--primary);color:#fff;margin-left:12px;" onclick="app.refreshAllSubs()" title="逐条重新下载全部缓存条目的字幕（走网络）：已有链接的重拉最新内容；缺失槽位按同目录同主名 .srt/.eng.srt/.engchs.srt/.chs.srt（.ass/.lrc 兜底）自动探测补齐（优先按服务器目录列表精准匹配，只请求真实存在的文件）——后来才上传的双语/中文字幕自动进对应槽位；刷新期间可切后台/锁屏（息屏续航开启时不停）；⭐/校对✓/生词时间/句号就近重映射">🔄 一键刷新所有字幕</button>') +
                 ' <button class="btn-mini" style="background:var(--red);margin-left:6px;" onclick="cacheUI.clearAll()">🗑 清空全部</button>' +
                 ' <button class="btn-mini" style="margin-left:6px;" onclick="cacheUI.selStart()">☑ 选择删除</button>' +
                 this._foldBtnHtml(all.length); // V118(用户3): 选择删除入口——离线内容多了不再只有「一个个删」和「全部清空」两条路；V148(需求1): 前置一键刷新所有字幕按钮；V149: 末位「📁 收起列表」——长文件列表一键折叠，快速到达下方字幕区（收起态渲染成绿色「📂 展开列表（N 个文件）」；shadow_v149_cache_folded 持久化）
@@ -2566,6 +2581,13 @@ const cacheUI = {
     async clearAll() {
         if (!confirm('确认清空全部离线缓存？此操作不可恢复！')) return;
         if (!confirm('再次确认：将删除所有已缓存的音频和字幕，需要重新下载。')) return;
+        try { // V150(审1): 清空全部时作废进行中的「一键刷新字幕」——在途 _refreshOneSubs 被 AC 掐断、
+            // 回写守卫 idbCache.has 也查不到条目，刚删的缓存不会被在途刷新写回复活
+            if (app._subAll && app._subAll.running && !app._subAll.stopped) {
+                app._subAll.stopped = true; ++app._subAllToken;
+                try { if (app._subAllAC) app._subAllAC.abort(); } catch(eA) {}
+            }
+        } catch(eSub) {}
         try {
             await idbCache.clearAll();
             ui.toast('已清空全部缓存');
@@ -3048,8 +3070,10 @@ const serverBrowser = {
     // 复用 V93 的 -81dB 静音保活 WAV（同一 blob URL）但用【独立 audio 元素】：共享 engine 的元素会被
     // kaStop 连带停掉用户练习链条正依赖的保活音（V93 修复回归）；也不写 mediaSession——锁屏不该
     // 显示「播放中」误导锁屏 ▶ 走 resumePaused。遵循「🔋 息屏续航」同一开关口径。
+    _dlKaN: 0, // V150(需求2·提速③): 保活引用计数——批量缓存与「一键刷新字幕」可能同时运行，一方收尾不得停掉另一方还依赖的保活音
     _dlKaStart() {
         try {
+            this._dlKaN++;
             if (!engine.kaEnabled()) return; // 同开关口径（关=接受锁屏停摆的旧行为）
             if (!this._dlKaEl) {
                 const proto = engine._kaEnsure();
@@ -3063,6 +3087,8 @@ const serverBrowser = {
         } catch(e) {}
     },
     _dlKaStop() {
+        this._dlKaN = Math.max(0, (this._dlKaN || 0) - 1);
+        if (this._dlKaN > 0) return; // 还有其它批次（字幕刷新/批量缓存）在跑——保活音继续
         try { if (this._dlKaEl && !this._dlKaEl.paused) this._dlKaEl.pause(); } catch(e) {}
     },
     toggleBatchCache() {
@@ -3320,7 +3346,7 @@ const serverBrowser = {
                     if (token != null && token !== this._batchToken) return null; // 批次已停止——字幕重试就此打住
                 }
                 try {
-                    const t = await net.fetchTextSmart(u, { quiet: true, signal: hooks && hooks.signal });
+                    const t = await net.fetchTextSmart(u, { quiet: true, signal: hooks && hooks.signal, stopOn404: true }); // V150(审3): 字幕 URL 来自目录列表（真实存在过）——直连 404=服务器已删，不再空打代理
                     if (t) return t; // 空文本/null 按失败处理走重试
                 } catch(eS) { lastE = eS; }
             }
@@ -3467,6 +3493,7 @@ const net = {
         const outerSig = (opts && opts.signal) || null; // V118(审2): 批次级中止信号——批量停止/切目录时真正掐断在途流
         const IDLE_MS = 20000, TOTAL_MS = 15 * 60 * 1000; // 军规1 参数：空闲 20s / 总上限 15min
         const fails = []; // V118(审3): 每个候选的失败原因按序聚合（直连在前）——不再被最后一个代理覆写
+        let dead404 = false; // V150(审3): 直连明确 404/410 且调用方声明 stopOn404——不再空打 CORS 代理（见下方 !r.ok 分支与代理循环前的短路）
         const tryFetch = async (u) => {
             const AC = window.AbortController;
             if (outerSig && outerSig.aborted) { fails.push('stopped'); return null; } // V118(审2): 批次已停止——请求根本不发
@@ -3500,6 +3527,12 @@ const net = {
                 if (!r.ok) { // V115.1(修复3): 记录失败原因供最终提示；V118(审5c): 早退先 cancel 响应体——同主机 6 连接限制下未消费完的 body 不再占位到 GC
                     try { if (r.body && r.body.cancel) r.body.cancel(); } catch(e0) {}
                     fails.push('http' + r.status);
+                    // V150(审3·提速): 直连拿到明确 404/410（源站可达+CORS 正常+文件确实不存在；被 CORS
+                    // 拦是 offline 不是 http404——那种情况文件可能其实存在，不受此影响）且调用方声明
+                    // stopOn404——标记后不再把该 URL 空发给全部代理（代理同样只会 404，还极易 429 限流/
+                    // 15s 超时成片拖慢整批：33 条目×缺失槽位盲探≈数百次必 404 的代理请求）。仅限直连候选
+                    //（u===url）；音频下载/未声明的调用维持原候选链行为
+                    if (opts && opts.stopOn404 && (r.status === 404 || r.status === 410) && u === url) dead404 = true;
                     return null;
                 }
                 if (type === 'blob') {
@@ -3567,6 +3600,11 @@ const net = {
         if (!quiet) ui.setLoadBtnText("尝试直连下载...");
         let res = await tryFetch(url);
         if (res !== null) return res;
+        if (dead404) { // V150(审3): 直连已确认文件不存在——跳过全部代理直接按死链失败（.reason=http404/410 供上层立即放弃重试，不再进退避）
+            const e404 = new Error('下载失败：HTTP ' + fails[0].substring(4) + '：文件不存在（直连已确认，未再尝试代理）');
+            e404.reason = fails[0];
+            throw e404;
+        }
         if (!quiet) ui.setLoadBtnText("直连失败,尝试代理...");
         for (const p of CONST.PROXY) {
             res = await tryFetch(p + encodeURIComponent(url));
@@ -6158,6 +6196,14 @@ const app = {
         if (from >= N) return;
         const col = this._edFold.collapsed.has(g);
         for (let i = from; i <= to; i++) { const r = document.getElementById('ed-row-' + i); if (r) r.style.display = col ? 'none' : ''; }
+        // V150(审2): 折叠包含当前选中句的组时收起微调条——#ed-tune-bar 是 #ed-row-i 的兄弟节点（不在
+        // 行内、id 也不匹配 ed-row-*），只隐藏行会让它以 display:block 孤悬在折叠组头下方（试听中还会
+        // 继续出声）。_edBarHide 幂等收口：清选中/停试听/挪回 body 停车位。三路入口（组头单折/📁 折叠
+        // 全部/📍 仅当前组——当前组不折叠不触发本分支）都经过这里，一处补齐全覆盖；展开分支无需处理：
+        // 条子若在场本就 display:block，行恢复可见后跟随显示
+        if (col && this._edSelIdx != null && Math.floor(this._edSelIdx / S) === g) {
+            try { this._edBarHide(); } catch(eB) {}
+        }
         const h = document.getElementById('ed-fold-' + g);
         if (h) {
             const a = h.querySelector('.ed-fold-arrow');
@@ -8228,18 +8274,51 @@ const app = {
             self._subAll = st2;
             self._subAllAC = ac;
             self._subAllTick();
+            // V150(需求2·提速①): 目录列表缓存——条目音频所在目录与服务器浏览器同一站点（BASE_URL 前缀）
+            // 时拉一次目录索引 HTML 解析出「文件名(解码小写)→URL」表（每目录一次、整批共享；失败也缓存=
+            // 负缓存不反复撞；解析出 0 个文件链接=JS 渲染页按不可得处理）。探测槽位按表精准命中，只请求
+            // 真实存在的文件；外站/拉不到自动退回盲探（盲探带 stopOn404，直连 404 不再空打代理）
+            const dirCache = new Map();
+            const getDir = async function(dirU2) {
+                if (dirCache.has(dirU2)) return dirCache.get(dirU2);
+                let nm = null;
+                try {
+                    if (dirU2 && CONST.SERVER_BROWSER_BASE_URL && dirU2.indexOf(CONST.SERVER_BROWSER_BASE_URL) === 0) {
+                        const html = await net.fetchTextSmart(dirU2, { quiet: true, allowHtml: true, signal: ac ? ac.signal : undefined });
+                        if (html) {
+                            const du = new URL(dirU2);
+                            const m2 = {};
+                            new DOMParser().parseFromString(html, 'text/html').querySelectorAll('a').forEach(function(a2) {
+                                try {
+                                    const href = a2.getAttribute('href');
+                                    if (!href || href.charAt(0) === '?' || href.charAt(0) === '#' || href === '../' || href === '/' || a2.textContent.indexOf('返回上一级') >= 0) return;
+                                    const uo = new URL(href, du);
+                                    if (uo.origin !== du.origin || !uo.pathname.startsWith(du.pathname) || uo.pathname.endsWith('/')) return; // 外站/子目录/父目录链接不进表
+                                    const pn = decodeURIComponent(uo.pathname.split('/').filter(Boolean).pop() || '');
+                                    if (pn) m2[pn.toLowerCase()] = uo.href;
+                                } catch(eA2) {}
+                            });
+                            const ks = Object.keys(m2);
+                            if (ks.length) nm = m2; // 0 个文件链接=页面不是目录索引——按不可得退回盲探
+                        }
+                    }
+                } catch(eD) {}
+                dirCache.set(dirU2, nm);
+                return nm;
+            };
+            try { if (typeof serverBrowser !== 'undefined' && serverBrowser._dlKaStart) serverBrowser._dlKaStart(); } catch(eKa) {} // V150(需求2·提速③): 刷新期间静音保活——锁屏/切后台不冻结页面（与批量缓存同一 🔋 开关口径；引用计数共享——两批次同时跑互不放对方的锁）
             ui.toast('⏳ 开始刷新 ' + entries.length + ' 个条目的字幕（可再点按钮停止）…');
             let stopped = false, fused = false;
             try {
                 for (const ent of entries) {
                     if (!ent || !ent.id) continue;
                     if (self._subAllToken !== token || st2.stopped) { stopped = true; break; }
-                    const ctx = { ac: ac, netHit: false };
+                    const ctx = { ac: ac, netHit: false, getDir: getDir }; // V150: getDir=目录列表辅助（见上方 dirCache）
                     let r = null;
                     try { r = await self._refreshOneSubs(ent.id, ctx); }
                     catch(e1) { r = { kind: 'fail', name: ent.name, why: (e1 && e1.message) || '异常' }; }
+                    if (r.kind === 'stopped') { stopped = true; break; } // V150(审4): 先判 stopped 再计数——运行中点停止的那条并未完成，不得计入 done（原「剩余 N 个未刷新」少报 1，停在最后一条误报剩余 0）
                     st2.done++;
-                    if (r.kind === 'stopped') { stopped = true; break; }
                     if (r.kind === 'ok') { st2.ok++; st2.netStreak = 0; if (st2.okNames.length < 5) st2.okNames.push(String(r.name || ent.name || '未命名')); }
                     else if (r.kind === 'nochange') { st2.nochange++; st2.netStreak = 0; }
                     else if (r.kind === 'fail') { st2.fail++; try { console.warn('一键刷新字幕:', ent.name || ent.id, '-', r.why || '失败'); } catch(eW) {} st2.netStreak = ctx.netHit ? (st2.netStreak + 1) : 0; }
@@ -8249,6 +8328,7 @@ const app = {
                 }
                 if (!stopped && !fused && (self._subAllToken !== token || st2.stopped)) stopped = true; // V148: 停止发生在最后一条在途处理期间（循环没有下一轮检查点）——汇总仍按停止口径
             } finally {
+                try { if (typeof serverBrowser !== 'undefined' && serverBrowser._dlKaStop) serverBrowser._dlKaStop(); } catch(eKa2) {} // V150(需求2·提速③): 释放刷新期间的静音保活（引用计数——批量缓存还在跑不打扰它）
                 if (self._subAll === st2) {
                     st2.running = false;
                     try { if (ac) ac.abort(); } catch(eA2) {} // 收尾掐断残留请求（停止/熔断路径）
@@ -8284,8 +8364,9 @@ const app = {
                 '<p style="margin:0 0 8px;font-size:13px;color:#5F6368;line-height:1.7;">将逐个刷新 <b>' + n + '</b> 个缓存条目的字幕（走网络，可随时停止）：</p>' +
                 '<p style="margin:0 0 14px;font-size:12.5px;color:#5F6368;line-height:1.8;background:#F8F9FA;border-radius:10px;padding:10px 12px;">' +
                 '• 已有字幕链接的 → 按原链接重拉最新内容<br>' +
-                '• 缺失的槽位 → 按同目录同主名自动探测 <b>.srt / .eng.srt / .engchs.srt / .chs.srt</b>（.ass/.lrc 兜底）——后来才上传的双语/中文字幕会自动补进对应槽位<br>' +
+                '• 缺失的槽位 → 按同目录同主名自动探测 <b>.srt / .eng.srt / .engchs.srt / .chs.srt</b>（.ass/.lrc 兜底；优先按服务器目录列表精准匹配，只请求真实存在的文件）——后来才上传的双语/中文字幕会自动补进对应槽位<br>' +
                 '• 拉取失败保留原有字幕（不丢已缓存内容）<br>' +
+                '• 刷新期间可切后台/锁屏（🔋 息屏续航开启时页面不冻结、刷新不停），也可随时点按钮停止<br>' +
                 '• ⭐重点句/校对✓/生词时间/句号按旧时间轴就近重映射（差>1.5s 丢弃）<br>' +
                 '• <b>正在使用的音频字幕会被直接替换为新版</b>（建议先「💾 保存工程」）</p>' +
                 '<button id="suba-go" style="width:100%;padding:12px;border:none;border-radius:10px;background:var(--primary);color:#fff;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:8px;">⬇️ 开始刷新</button>' +
@@ -8303,15 +8384,42 @@ const app = {
         if (ctx.ac && ctx.ac.signal && ctx.ac.signal.aborted) return { kind: 'stopped' };
         const want = net.fixUrl(p.audioUrl);
         const au = String(p.audioUrl);
-        const dirU = au.substring(0, au.lastIndexOf('/') + 1);
-        const rawSeg = (au.substring(au.lastIndexOf('/') + 1).split('?')[0]) || '';
+        // V150(审5): 先剥 #hash 与 ?query 再切目录/主名（与 idbCache.extractFilename 同口径）——
+        // 查询串里含 / 或 hash 里含 . 时原写法会把目录/扩展名切错位置
+        const auC = au.split('#')[0].split('?')[0];
+        const dirU = auC.substring(0, auC.lastIndexOf('/') + 1);
+        const rawSeg = auC.substring(auC.lastIndexOf('/') + 1) || '';
         const rawBase = rawSeg.replace(/\.[^.]*$/, ''); // 主文件名（保留原编码直接拼 URL——不做 decode/re-encode，防中文/空格链接乱码）
         const oldSrts = Array.isArray(p.srts) ? p.srts : [];
         const oldSegs = Array.isArray(p.segments) ? p.segments : [];
         if (!rawBase || !dirU) return { kind: 'skip', name: p.name };
         // 候选构造：与 _batchCacheOne/selectFile 同一配对规则（槽位1 .eng 优先、裸主名兜底；每后缀 .srt→.ass→.lrc）
+        // V150(需求2·提速): 目录列表可得且自校验通过时按「真实存在的文件名」对表命中——只请求确实存在的
+        // 文件、命中候选直接用列表 href（编码由 URL 解析器保证）、缺失槽位 0 次请求（原盲探每槽位最多
+        // 3-12 候选×直连+2 代理，33 条目要几分钟）；列表不可得（外站/解析失败/自校验不过）退回全候选
+        // 盲探（原编码拼接——不做 decode/re-encode，防中文/空格链接乱码）
+        let decFull = '';
+        try { decFull = decodeURIComponent(rawSeg); } catch(eDc) { decFull = rawBase; }
+        const decBase = decFull.replace(/\.[^.]*$/, '');
+        let dirNames = null;
+        if (ctx.getDir) {
+            try {
+                const dn = await ctx.getDir(dirU);
+                // 自校验：列表里必须能找到本条目自己的音频文件名——表才算可信（防编码差异/索引页结构
+                // 差异漏配：音频都对不上，字幕对表结果不可信，本条退回盲探不漏配）
+                if (dn && dn[decFull.toLowerCase()]) dirNames = dn;
+            } catch(eGd) { dirNames = null; }
+        }
         const EXT = ['.srt', '.ass', '.lrc'];
-        const cand = function(sfx) { return EXT.map(function(x) { return dirU + rawBase + sfx + x; }); };
+        const cand = function(sfx) {
+            const out = [];
+            for (let ci2 = 0; ci2 < EXT.length; ci2++) {
+                const x = EXT[ci2];
+                if (dirNames) { const hit = dirNames[(decBase + sfx + x).toLowerCase()]; if (hit) out.push(hit); }
+                else out.push(dirU + rawBase + sfx + x);
+            }
+            return out;
+        };
         const laneCands = [cand('.eng').concat(cand('')), cand('.engchs'), cand('.chs')];
         // 单次拉取（军规5 分类：网络级/5xx/429 退避 1 次重试；4xx/html/empty 死链立即放弃；stopped 直接终止）
         const lt = async function(u) {
@@ -8320,7 +8428,7 @@ const app = {
             for (let att = 0; att < 2; att++) {
                 if (ctx.ac && ctx.ac.signal && ctx.ac.signal.aborted) return { t: null, state: 'stopped' };
                 try {
-                    const t = await net.fetchTextSmart(u, { quiet: true, signal: ctx.ac ? ctx.ac.signal : undefined });
+                    const t = await net.fetchTextSmart(u, { quiet: true, signal: ctx.ac ? ctx.ac.signal : undefined, stopOn404: true }); // V150(审3): 直连明确 404/410=文件不存在，不再空打代理（重拉/盲探同享）
                     if (t) return { t: t, state: 'ok' };
                     lastE = { reason: 'empty' };
                 } catch(eS) { lastE = eS; }
@@ -8385,6 +8493,12 @@ const app = {
         const curLoaded = net.fixUrl(state._loadedAudioUrl || '');
         const isActive = (cur === want && curLoaded === want);
         if (isActive && this._cacheSyncTimer) { clearTimeout(this._cacheSyncTimer); this._cacheSyncTimer = null; } // V138 口径：清挂着的防抖回写，防与本轮 put 并发回写同 key
+        // V150(审1·数据复活竞态): 字幕拉取耗时数秒，期间条目可能已被「✕ 删除/🗑 清空全部/☑ 选择删除」
+        // 掉——回写前廉价重查活性（count 不读 Blob），已删条目直接跳过不 put，防把含几十 MB audioBlob
+        // 的整条缓存写回复活；放在重打包前还能省掉已删条目的 arrayBuffer 拷贝
+        let alive = true;
+        try { alive = await idbCache.has(id); } catch(eHas) { alive = true; }
+        if (!alive) return { kind: 'skip', name: p.name };
         p.srts = newSrts;
         p.segments = segs;
         await this._repackBlob(p); // V138(主诉2·根修) 同款：脱离 IDB 磁盘句柄的独立 Blob 再 put
@@ -9495,6 +9609,7 @@ const app = {
         this._edSyncUndoBtns();
         try {
             const fi = Math.max(0, Math.min(snap.focusIdx, state.segments.length - 1));
+            try { this._edFoldEnsure(fi); } catch(eFe) {} // V150(审5): 撤销目标句所在组被折叠先展开——display:none 的行 scrollIntoView 无效
             const row = document.getElementById('ed-row-' + fi);
             if (row && row.scrollIntoView) row.scrollIntoView({ block: 'center' }); // 滚回当时操作的位置
         } catch(eR) {}
@@ -10011,9 +10126,9 @@ const app = {
     },
     exportProject() {
         const inputs = safeParse(localStorage.getItem(CONST.INPUTS), {});
-        const data = { version: 149, segments: state.segments, idx: state.currIndex, inputs: inputs }; // V149: 148→149（离线缓存文件列表折叠——统计行「📁 收起列表」一键收起，直达当前加载文件字幕第 1 句）
+        const data = { version: 150, segments: state.segments, idx: state.currIndex, inputs: inputs }; // V150: 149→150（外审5项：刷新复活守卫/折叠组微调条孤儿/盲探404不再撞代理/停止计数差一/撤销先展开+剥query；字幕刷新提速三件套：目录列表辅助/stopOn404/静音保活）
         const b = new Blob([JSON.stringify(data, null, 2)]);
-        const a = document.createElement('a'); const _url = URL.createObjectURL(b); a.href=_url; a.download='shadow_v149.json'; // V149: 下载名随版本
+        const a = document.createElement('a'); const _url = URL.createObjectURL(b); a.href=_url; a.download='shadow_v150.json'; // V150: 下载名随版本
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => { try { URL.revokeObjectURL(_url); } catch(e) {} }, 1000); // 回收 objectURL 防内存泄漏
     },
@@ -10053,7 +10168,7 @@ const app = {
                 'shadow_v140_ed_autolisten', // V140: 编辑页滚轮改完自动试听开关（默认开，'0'=关）
                 'shadow_v149_cache_folded' // V149: 离线缓存文件列表折叠态（'1'=收起；缺省=展开）
             ];
-            var data = { type: 'shadow_full_backup', version: 149, exportedAt: new Date().toISOString(), items: {} }; // V149: 148→149（keys 新增 shadow_v149_cache_folded——缓存列表折叠态）
+            var data = { type: 'shadow_full_backup', version: 150, exportedAt: new Date().toISOString(), items: {} }; // V149: 148→149（keys 新增 shadow_v149_cache_folded——缓存列表折叠态）
             keys.forEach(function(k) {
                 try {
                     var v = localStorage.getItem(k);
@@ -13488,7 +13603,7 @@ const vocabBook = {
     exportJSON() {
         const list = this.list();
         if (!list.length) return ui.toast('生词本是空的，没有可导出');
-        const data = { type: 'shadow_vocab_backup', version: 149, exportedAt: new Date().toISOString(), vocab: list }; // V149: 148→149（随主版本）
+        const data = { type: 'shadow_vocab_backup', version: 150, exportedAt: new Date().toISOString(), vocab: list }; // V149: 148→149（随主版本）
         try {
             this._download([JSON.stringify(data, null, 2)], 'application/json;charset=utf-8',
                 this._exportBaseName() + '.json', '✅ 已导出生词本 JSON（' + list.length + ' 词，另一台设备「📥 导入/更新」可导入）'); // V132(审·低2b): V112 按钮已改名「📥 导入/更新」，文案同步
