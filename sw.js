@@ -1,5 +1,28 @@
-// Shadow Reading Pro V146 Service Worker
-// V146: No SW logic change - cache-name-only bump to force refresh (all V146 fixes live in index.html:
+// Shadow Reading Pro V148 Service Worker
+// V148: No SW logic change - cache-name-only bump to force refresh (all V148 features live in index.html:
+//       a "Refresh all subtitles" button on the cache tab re-downloads every cached entry's subtitles in
+//       one go - lanes with a stored URL are re-fetched for fresh content, missing lanes are probed by the
+//       same-directory same-basename convention (.srt / .eng.srt / .engchs.srt / .chs.srt, .ass/.lrc
+//       fallback), failed fetches keep the old slot (bulk never wipes cached text), the V99 primary-lane
+//       guard aborts an entry when lane 1 had a source but no parseable text this round, unchanged entries
+//       skip the writeback, the active project swaps in-memory via _applyNewSegments while others reuse the
+//       newly extracted _subSwapRemap helper (star/proof/vocab/last-index remap + session-project sync),
+//       with stop button + network fuse; the editor page gains collapsible 50-row group headers for long
+//       subtitle lists - sticky headers with range/time/proofed-count/current markers, in-place show/hide
+//       without re-rendering, and auto-expand when jump/search/current-sentence/continuous-play/proof-
+//       locate targets a folded group.)
+// V147: No SW logic change - cache-name-only bump to force refresh (all V147 fixes live in index.html:
+//       resumeFullPlay writes back _pausedFrom='FULL_PLAY' on a rejected silent auto-resume too (its own
+//       stopAll() had already nulled it, so a later lock-screen/headset play degraded to a single-sentence
+//       play); the pending-local-subtitle prompt now requires the imported segments to actually differ from
+//       the target cache entry (an import already synced into the cache no longer triggers the three-way
+//       dialog); the loadFromUrl network branch stores {url,text:null,size:0} placeholder slots for subtitle
+//       URLs that failed to download this round (V118 convention - the URL survives for the slot1Pending
+//       auto-refetch and the manual refresh); all vocab-timestamp validity checks switched from global
+//       isFinite (which coerces null/'' to 0 and counts them as valid timestamps) to Number.isFinite across
+//       add/_liveVocabInSentence/_vocabSentIdx/hearSentence/_hearFallback/_llSent/the two remap self-repair
+//       paths/_backfillVocabTr/_restoreShiftSnap/applyShift.)
+// V146 (previous): No SW logic change - cache-name-only bump to force refresh (all V146 fixes live in index.html:
 //       updateSeg now syncs the focused row's start/end input value immediately after a successful time write,
 //       before its internal _edTuneRefresh/_edSyncOvlAround could run _edFlushFocusInput and re-submit the stale
 //       focused value over the just-written wheel/reset value; cacheUI.load only detects a "changed subtitle
@@ -394,7 +417,7 @@
 //       which makes the browser decode the file as GBK on Chinese-locale devices and break SW registration
 //       with a SyntaxError. ASCII-only source is immune to this.
 // Never intercept third-party resources or media requests (including Range) - audio streaming must work.
-var CACHE_NAME = 'shadow_v146_offline_v69'; // V146: cache-name-only bump to force refresh (all V146 fixes live in index.html, see header)
+var CACHE_NAME = 'shadow_v148_offline_v71'; // V148: cache-name-only bump to force refresh (all V148 features live in index.html, see header)
 
 // V94: key normalization - same-origin page requests use URL pathname as the cache key (query params ignored)
 var keyOf = function(u) {
